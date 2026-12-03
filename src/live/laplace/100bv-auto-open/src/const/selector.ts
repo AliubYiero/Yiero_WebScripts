@@ -117,6 +117,31 @@ export const readDockBadge = (): number => {
 };
 
 /**
+ * 市场页的货架 section
+ *
+ * 站点在点开「市场」后往 main 里挂一个 section, 里面是商品卡与特殊
+ * 领取。先认商品卡再往上找 section: 货架空着时 h2 文案会变, 但只
+ * 要还有一张已领取的 article 留在 DOM 里, 这条路就走得通。
+ *
+ * 商品卡全没了才退回按 h2 文案找。这段定位是 03 票的临时地基, 那边
+ * 合并时以先到者为准。
+ */
+export const findMarketSection = (): HTMLElement | null => {
+    const offer = document.querySelector<HTMLElement>(
+        'article[data-taken]',
+    );
+    const section = offer?.closest<HTMLElement>('section') ?? null;
+    if (section !== null) return section;
+
+    for (const heading of document.querySelectorAll('h2')) {
+        if (!(heading.textContent ?? '').includes('市场')) continue;
+        const parent = heading.closest<HTMLElement>('section');
+        if (parent !== null) return parent;
+    }
+    return null;
+};
+
+/**
  * 旧选择器常量 (逐票删除)
  *
  * 还挂在尚未迁移的链路上: 开包归 02 票, 市场与宝箱归 03 票。那条

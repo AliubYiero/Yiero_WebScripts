@@ -43,3 +43,19 @@ export const UI_INTERVAL = 500;
 
 /** 一键领取最多连续处理多少个按钮 */
 export const CLAIM_ALL_MAX_ROUNDS = 100;
+
+/**
+ * 锚点健康检查的扫描间隔 (ms)
+ *
+ * 开包节奏是毫秒级的, 健康检查没必要跟得那么紧; 5 秒一次足够在
+ * 改版后十几秒内报警, 又不占主循环的时间片。
+ */
+export const ANCHOR_HEALTH_INTERVAL = 5000;
+
+/**
+ * 必存锚点连续未命中多少次判定为不健康
+ *
+ * 3 次 × 5 秒 = 15 秒。站点首屏渲染不到 1 秒, 留足余量避免把异步
+ * 渲染误判成失效。
+ */
+export const ANCHOR_HEALTH_MAX_MISSES = 3;
