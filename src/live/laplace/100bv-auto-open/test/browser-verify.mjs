@@ -631,8 +631,10 @@ function printUsage() {
  *      否则 `assertInstalledScript` 会拦下来说版本对不上；
  *   4. 仓库根 `pnpm browser:status` 确认 `sctl browsers` 里有在线实例。
  *
- * 注意：脚本本身在页面里是活的（默认自动开包），所以断言一律写成
- * 结构性的（能不能定位到、选中的是谁），不依赖某一刻的数量与文案。
+ * 注意：脚本本身在页面里是活的（默认自动开包），它会一边开包一边把
+ * 页面切回主页，跟用例抢页面。所以打开页面后先按脚本自己的 Alt+S
+ * 把它停住，断言再写成结构性的（能不能定位到、选中的是谁），不依赖
+ * 某一刻的数量与文案。
  */
 const APP_URL = 'https://laplace.live/100bv';
 
@@ -649,6 +651,57 @@ async function openApp(page) {
         'nav[data-vt-dock], nav[aria-label="游戏导航"]',
         { timeout: 30_000 },
     );
+    await pauseAutoOpener(page);
+}
+
+/**
+ * 把页面里的脚本停住
+ *
+ * 用脚本自己注册的 Alt+S: 它是合成事件也能触发的普通 keydown 监听,
+ * 不依赖真实焦点。停不住也不要紧 —— 用例自己会容忍页面被切走。
+ */
+async function pauseAutoOpener(page) {
+    const BADGE = '.laplace-100bv-badge';
+    const isPaused = () =>
+        page.evaluate((selector) => {
+            const badge = document.querySelector(selector);
+            return (badge?.textContent ?? '').startsWith('⏸');
+        }, BADGE);
+
+    // 脚本是 document-idle 注入的, 徽章可能比底栏晚一步出现
+    await page
+        .waitForSelector(BADGE, { timeout: 8_000 })
+        .catch(() => null);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+        if (await isPaused()) return true;
+
+        await page.evaluate(() => {
+            document.dispatchEvent(
+                new KeyboardEvent('keydown', {
+                    key: 's',
+                    altKey: true,
+                    bubbles: true,
+                }),
+            );
+        });
+
+        // 徽章每 500ms 重绘一次, 等它把暂停状态写上
+        const settled = await page
+            .waitForFunction(
+                (selector) => {
+                    const badge = document.querySelector(selector);
+                    return (badge?.textContent ?? '').startsWith('⏸');
+                },
+                BADGE,
+                { timeout: 3_000 },
+            )
+            .then(() => true)
+            .catch(() => false);
+        if (settled) return true;
+    }
+
+    return false;
 }
 
 /** 点底栏标签，切到对应页面 */
@@ -732,6 +785,15 @@ const CASES = [
             await openApp(page);
             await switchTab(page, '市场');
 
+            // 市场可能已经全领完了, 那时页面上没有任何商品卡, 也就没有
+            // section 可断言 —— 跳过而不是报失败。
+            const hasCard = await page
+                .waitForSelector('article[data-taken]', {
+                    timeout: 8_000,
+                })
+                .catch(() => null);
+            if (!hasCard) return '跳过: 市场里一张商品卡都没有';
+
             const market = await page.evaluate(() => {
                 const card = document.querySelector(
                     'article[data-taken]',
@@ -792,6 +854,15 @@ const CASES = [
             });
 
             await switchTab(page, '市场');
+
+            const hasCard = await page
+                .waitForSelector('article[data-taken]', {
+                    timeout: 8_000,
+                })
+                .catch(() => null);
+            if (!hasCard) {
+                return '跳过: 市场里一张商品卡都没有，没有 section 可断言';
+            }
 
             const market = await page.evaluate(() => {
                 const card = document.querySelector(
@@ -885,28 +956,67 @@ const CASES = [
         run: async (page) => {
             await openApp(page);
 
-            const open = await page.evaluate(() => {
-                const buttons = [
+            // 开包按钮只在「有货且不在翻牌动画里」时才在。脚本自己
+            // 也在开包, 单次快照很容易正好撞上动画窗口 —— 所以轮询,
+            // 认到按钮或认到动画标记都算舞台在正常工作。
+            const seen = await page
+                .waitForFunction(
+                    () => {
+                        const button = document.querySelector(
+                            'button[aria-label^="打开"]',
+                        );
+                        if (button) {
+                            return {
+                                kind: 'button',
+                                label: button.getAttribute(
+                                    'aria-label',
+                                ),
+                            };
+                        }
+                        const opening = document.querySelector(
+                            '[data-opening="true"]',
+                        );
+                        return opening ? { kind: 'opening' } : false;
+                    },
+                    { timeout: 12_000 },
+                )
+                .then((handle) => handle.jsonValue())
+                .catch(() => null);
+
+            if (seen?.kind === 'button') {
+                return `开包按钮「${seen.label}」`;
+            }
+            if (seen?.kind === 'opening') {
+                return '开包动画正在播, 舞台就位';
+            }
+
+            const stocked = await page.evaluate(() => {
+                const options = [
                     ...document.querySelectorAll(
-                        'button[aria-label^="打开"]',
+                        'button[data-pack-key]',
                     ),
                 ];
-                return {
-                    count: buttons.length,
-                    labels: buttons
-                        .slice(0, 3)
-                        .map((button) =>
-                            button.getAttribute('aria-label'),
-                        ),
-                };
+                return options.filter((option) => {
+                    const label =
+                        option.getAttribute('aria-label') ?? '';
+                    const match = /×\s*(\d+)/.exec(label);
+                    return (
+                        match !== null &&
+                        Number.parseInt(match[1], 10) > 0
+                    );
+                }).length;
             });
 
+            if (stocked === 0) {
+                return '跳过: 轨上一个有货的品种都没有';
+            }
+
             assert(
-                open.count > 0,
-                '没有 aria-label 以「打开」开头的按钮',
+                false,
+                '轨上有货, 但 12 秒内既没等到开包按钮也没等到开包动画',
             );
 
-            return `${open.count} 个开包按钮: ${open.labels.join(' / ')}`;
+            return '';
         },
     },
     {
@@ -914,6 +1024,14 @@ const CASES = [
         title: '卡包轨货位可定位，选中态可读',
         run: async (page) => {
             await openApp(page);
+
+            // 卡包轨在拆包过程中会整段重绘, 也可能真的一个货位都不剩
+            const hasRail = await page
+                .waitForSelector('button[data-pack-key]', {
+                    timeout: 12_000,
+                })
+                .catch(() => null);
+            if (!hasRail) return '跳过: 卡包轨上一个货位都没有';
 
             const rail = await page.evaluate(() => {
                 const options = [
