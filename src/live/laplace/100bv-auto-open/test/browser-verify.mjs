@@ -899,7 +899,10 @@ const CASES = [
                     // 与 canClick 同一套判据: 倒计时「04:47 后可再领」
                     // 与未解锁按钮都是 disabled, 不算可领。
                     if (button.disabled) return false;
-                    if (button.getAttribute('aria-disabled') === 'true') {
+                    if (
+                        button.getAttribute('aria-disabled') ===
+                        'true'
+                    ) {
                         return false;
                     }
                     return button.getClientRects().length > 0;

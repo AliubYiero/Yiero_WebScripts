@@ -43,7 +43,7 @@ describe('findChest', () => {
     });
 
     it('只有宝箱图标、没有按钮文案时返回 null', () => {
-        mountHtml('<button>' + GOLD_CHEST_SVG + '</button>');
+        mountHtml(`<button>${GOLD_CHEST_SVG}</button>`);
 
         expect(findChest()).toBeNull();
     });
@@ -55,9 +55,7 @@ describe('findChest', () => {
     });
 
     it('文案不以「宝箱」开头时忽略', () => {
-        mountHtml(
-            '<button>' + BOX_SVG + '<span>背包 3</span></button>',
-        );
+        mountHtml(`<button>${BOX_SVG}<span>背包 3</span></button>`);
 
         expect(findChest()).toBeNull();
     });

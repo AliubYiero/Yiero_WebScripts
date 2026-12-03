@@ -135,4 +135,4 @@ export const levelUpDialogHtml = (
 
 /** 主页的卡包轨 */
 export const packRailHtml = (options: string): string =>
-    '<section><h2>我的卡包</h2><div>' + options + '</div></section>';
+    `<section><h2>我的卡包</h2><div>${options}</div></section>`;
