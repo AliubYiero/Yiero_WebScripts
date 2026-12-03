@@ -7,6 +7,10 @@ import {
     vi,
 } from 'vitest';
 import {
+    findSelectedPackOption,
+    listPackOptions,
+} from '../src/const/selector.ts';
+import {
     CHEST_MAX_TRIES,
     CLAIM_GAP,
     MARKET_EMPTY_GRACE,
@@ -25,6 +29,8 @@ import {
 } from './fixtures/marketDom.ts';
 import {
     levelUpDialogHtml,
+    packOptionHtml,
+    packRailHtml,
     pagerHtml,
     stageHtml,
 } from './fixtures/openPackDom.ts';
@@ -619,6 +625,145 @@ describe('开卡包', () => {
 
         expect(clicks()).toBe(1);
         expect(runtimeState.snapshot.packs).toBe(before + 1);
+    });
+});
+
+describe('卡包品种轮换', () => {
+    /** 挂一条卡包轨, 返回货位键到点击计数的映射 */
+    const mountRail = (
+        options: Parameters<typeof packOptionHtml>[0][],
+    ): Map<string, () => number> => {
+        mount(packRailHtml(options.map(packOptionHtml).join('')));
+        const counters = new Map<string, () => number>();
+        for (const option of listPackOptions()) {
+            const key = option.dataset.packKey ?? '';
+            counters.set(key, countClicks(option));
+        }
+        return counters;
+    };
+
+    it('当前品种拆完后切到下一个有货的品种', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 2 },
+        ]);
+
+        autoOpener.tick();
+
+        expect(counters.get('basic:1')?.()).toBe(0);
+        expect(counters.get('super:1')?.()).toBe(1);
+    });
+
+    it('切换后新品种能立刻接着开包', () => {
+        mountDock();
+        mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 2 },
+        ]);
+
+        autoOpener.tick();
+
+        // 站点切品种后会把选中态挪过去, 舞台换成新品种的开包按钮
+        const selected = findSelectedPackOption();
+        if (!selected) throw new Error('货位未挂载');
+        for (const option of listPackOptions()) {
+            option.setAttribute('aria-pressed', 'false');
+        }
+        selected.setAttribute('aria-pressed', 'true');
+        mount(stageHtml({ name: '超级包' }));
+        const open = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
+        if (!open) throw new Error('开包按钮未挂载');
+        const clicks = countClicks(open);
+
+        autoOpener.tick();
+
+        expect(clicks()).toBe(1);
+    });
+
+    it('只有一个品种且已经拆完时不点任何东西', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+        ]);
+        const before = runtimeState.snapshot.packs;
+
+        autoOpener.tick();
+
+        expect(counters.get('basic:1')?.()).toBe(0);
+        expect(runtimeState.snapshot.packs).toBe(before);
+    });
+
+    it('轨上无货时一个货位都不点', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 0 },
+        ]);
+
+        autoOpener.tick();
+
+        for (const clicks of counters.values()) {
+            expect(clicks()).toBe(0);
+        }
+    });
+
+    it('货位变少后不会点到已经消失的旧货位', () => {
+        mountDock();
+        mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 0 },
+            { key: 'goldReal:1', name: '黄金真实主播包', stock: 3 },
+            { key: 'phantom:1', name: '幽灵包', stock: 0 },
+        ]);
+
+        // 同一会话里站点把中间两个拆空的货位摘掉了
+        document.querySelector('[data-pack-key="super:1"]')?.remove();
+        document
+            .querySelector('[data-pack-key="phantom:1"]')
+            ?.remove();
+        const counters = new Map<string, () => number>();
+        for (const option of listPackOptions()) {
+            counters.set(
+                option.dataset.packKey ?? '',
+                countClicks(option),
+            );
+        }
+
+        autoOpener.tick();
+
+        expect(listPackOptions()).toHaveLength(2);
+        expect(counters.get('goldReal:1')?.()).toBe(1);
+    });
+
+    it('切换不消耗开包冷却: 下一帧就能点开包', () => {
+        mountDock();
+        mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 2 },
+        ]);
+
+        autoOpener.tick();
+
+        // 同一时刻换好品种并出现开包按钮, 不用等开包冷却
+        for (const option of listPackOptions()) {
+            option.setAttribute('aria-pressed', 'false');
+        }
+        document
+            .querySelector('[data-pack-key="super:1"]')
+            ?.setAttribute('aria-pressed', 'true');
+        mount(stageHtml({ name: '超级包' }));
+        const open = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
+        if (!open) throw new Error('开包按钮未挂载');
+        const clicks = countClicks(open);
+
+        autoOpener.tick();
+
+        expect(clicks()).toBe(1);
     });
 });
 

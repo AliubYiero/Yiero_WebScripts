@@ -6,7 +6,10 @@ import {
     findKeepCardsButton,
     findNextCardButton,
     findOpenButton,
+    findSelectedPackOption,
+    findStockedPackOption,
     isOpeningPack,
+    readPackStock,
 } from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
@@ -154,6 +157,11 @@ class AutoOpener {
         if (hitTarget(findNextCardButton(), 0)) return true;
         if (hitTarget(findKeepCardsButton(), 0)) return true;
 
+        // 当前品种拆完了就换轨上下一个还有货的, 无差别地换
+        if (!this.isOnMarket() && this.switchExhaustedPack()) {
+            return true;
+        }
+
         // 市场领取: 领到就继续, 领不到说明这一刻没货
         if (this.isOnMarket()) {
             // 人都已经在市场页了, 这个数字就算处理过, 领完回主页
@@ -263,6 +271,29 @@ class AutoOpener {
         // 停在图鉴、奖杯之类的标签: 回到驻留的主页
         this.emptySince = null;
         this.switchTab(DOCK_LABEL.home);
+    }
+
+    /**
+     * 当前品种拆完后换到轨上下一个还有货的品种
+     *
+     * 只认「选中品种的持有量为 0」这一种情况: 持有量还有剩却点不到
+     * 开包按钮, 说明动画在播或页面还没渲染好, 那不该换品种。
+     *
+     * 换品种的点击与开包冷却无关, 用的是导航冷却, 所以切换本身不会
+     * 让下一次开包多等。
+     *
+     * @returns 本帧是否发出了切换点击
+     */
+    private switchExhaustedPack(): boolean {
+        const selected = findSelectedPackOption();
+        // 站点还没选中任何品种时不主动替它选
+        if (selected === null) return false;
+        if (readPackStock(selected) > 0) return false;
+
+        const next = findStockedPackOption(new Set([selected]));
+        if (next === null) return false;
+
+        return hit(next, NAV_COOLDOWN);
     }
 
     /**
