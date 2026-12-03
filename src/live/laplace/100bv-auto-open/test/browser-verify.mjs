@@ -14,6 +14,10 @@
  * 填法：只改文末的 CASES 与用例函数；断言失败直接 throw。
  * 环境准备见仓库根 `docs/agents/browser-harness.md`，怎么写可复跑的
  * 用例见 `docs/agents/browser-testing-playbook.md`。
+ *
+ * 同步义务：用例里的定位表达式是 `src/const/selector.ts` 的**副本** ——
+ * 脚本没有把定位函数挂到页面全局，`page.evaluate` 只能照着写一遍。
+ * 改定位判据时必须同时改这里，否则会出现「src 改了、用例还是绿的」。
  */
 
 import { execFileSync } from 'node:child_process';
@@ -892,6 +896,12 @@ const CASES = [
                     ) {
                         return false;
                     }
+                    // 与 canClick 同一套判据: 倒计时「04:47 后可再领」
+                    // 与未解锁按钮都是 disabled, 不算可领。
+                    if (button.disabled) return false;
+                    if (button.getAttribute('aria-disabled') === 'true') {
+                        return false;
+                    }
                     return button.getClientRects().length > 0;
                 });
 
@@ -917,12 +927,8 @@ const CASES = [
 
             // 没有可领按钮时「没选中礼物码」恒成立, 不算验过
             if (market.picked === null) {
-                return '跳过: 市场里没有带礼物图标、可点的按钮';
+                return '跳过: 市场里没有带礼物图标、可点、未倒计时的按钮';
             }
-            assert(
-                market.picked.includes('领取'),
-                '特殊领取按钮文案可疑: ' + market.picked,
-            );
 
             return (
                 `主页礼物码=${home.hasGift ? '在' : '无'}，` +

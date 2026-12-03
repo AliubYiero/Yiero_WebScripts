@@ -261,6 +261,20 @@ describe('findMarketSection', () => {
         expect(findMarketSection()).toBe(section);
     });
 
+    it('一张商品卡都没有时按含「市场」标题的 section 兜底', () => {
+        mountHtml(
+            '<section><h2>市场</h2><p>暂时没有可领的卡</p></section>',
+        );
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<section><h2>我的卡包</h2></section>',
+        );
+
+        expect(
+            findMarketSection()?.querySelector('h2')?.textContent,
+        ).toBe('市场');
+    });
+
     it('卡片嵌在内层容器里时取最近的 section', () => {
         const section = mountMarket(
             '<div class="grid">' +
