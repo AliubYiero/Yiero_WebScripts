@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           LAPLACE 100BV 自动开卡包
-// @description    自动循环开包; 角标有数字时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留市场等刷新; 市场页注入「一键领取」。菜单或 Alt+S 暂停
-// @version        0.1.1
+// @description    自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停
+// @version        0.1.2
 // @author         Yiero
 // @match          https://laplace.live/100bv*
 // @run-at         document-idle
@@ -409,7 +409,7 @@
   const CLAIM_GAP = 200;
   const NAV_COOLDOWN = 1500;
   const MARKET_EMPTY_GRACE = 1e3;
-  const HOME_IDLE_GRACE = 2e3;
+  const MARKET_JUMP_GAP = 3e4;
   const CHEST_COOLDOWN = 1e3;
   const CHEST_MAX_TRIES = 6;
   const CHEST_MUTE_MS = 3e4;
@@ -565,10 +565,6 @@
   const wait = (ms) => new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-  let onWorkClaimed = null;
-  const setClaimWorkListener = (listener) => {
-    onWorkClaimed = listener;
-  };
   const claimAll = async () => {
     if (runtimeState.isClaiming) return;
     runtimeState.setClaiming(true);
@@ -580,7 +576,6 @@
         done.add(button);
         if (hit(button, SAFE_COOLDOWN)) {
           runtimeState.addClaimed();
-          onWorkClaimed?.();
         }
         await wait(CLAIM_GAP);
       }
@@ -593,13 +588,11 @@
       this.timer = null;
       this.lastClaimAt = Number.NEGATIVE_INFINITY;
       this.emptySince = null;
-      this.homeIdleSince = null;
-      this.homeWorkPending = false;
       this.chestTries = 0;
       this.chestLastCount = -1;
       this.chestMutedUntil = 0;
-      this.handledBadge = -1;
-      setClaimWorkListener(() => this.markHomeWork());
+      this.lastBadge = 0;
+      this.lastBadgeJumpAt = Number.NEGATIVE_INFINITY;
     }
     /** 主循环是否在跑 */
     get running() {
@@ -634,7 +627,6 @@
       try {
         const now = performance.now();
         if (this.doWork(now)) {
-          this.homeIdleSince = null;
           this.emptySince = null;
           return;
         }
@@ -656,22 +648,28 @@
       if (clickFirst(SEL.go, SAFE_COOLDOWN)) return true;
       if (clickFirst(SEL.advance, 0)) return true;
       if (this.isOnMarket()) {
+        const onMarketBadge = readBadge();
+        if (onMarketBadge === 0) this.lastBadge = 0;
+        else
+          this.lastBadge = Math.max(
+            this.lastBadge,
+            onMarketBadge
+          );
         if (runtimeState.isClaiming) return true;
         const button = firstClaimable() ?? findSpecialClaim();
         if (!button) return false;
         if (now - this.lastClaimAt >= CLAIM_GAP && hit(button, SAFE_COOLDOWN)) {
           this.lastClaimAt = now;
-          this.handledBadge = readBadge();
           runtimeState.addClaimed();
-          this.markHomeWork();
         }
         return true;
       }
       const badge2 = readBadge();
       if (badge2 === 0) {
-        this.handledBadge = -1;
-      } else if (badge2 !== this.handledBadge && this.switchTab(DOCK_LABEL.market)) {
-        this.handledBadge = badge2;
+        this.lastBadge = 0;
+      } else if (badge2 > this.lastBadge && now - this.lastBadgeJumpAt >= MARKET_JUMP_GAP && this.switchTab(DOCK_LABEL.market)) {
+        this.lastBadge = badge2;
+        this.lastBadgeJumpAt = now;
         return true;
       }
       const chest = findChest();
@@ -682,7 +680,6 @@
         }
         if (hit(chest.button, CHEST_COOLDOWN)) {
           runtimeState.addChest();
-          this.markHomeWork();
           this.chestTries++;
           if (this.chestTries >= CHEST_MAX_TRIES) {
             this.chestMutedUntil = now + CHEST_MUTE_MS;
@@ -706,16 +703,16 @@
     /**
      * 空闲时决定停在哪一页
      *
-     * 两边都不给「这一帧没任务」立刻切走的机会: 回主页前等
-     * `MARKET_EMPTY_GRACE`, 离开主页前等 `HOME_IDLE_GRACE`。
+     * 主页就是驻留终点: 停在主页就什么都不做, 等角标把循环叫去市场。
+     * 只会因为两件事离开当前页 —— 市场没货 (给 `MARKET_EMPTY_GRACE`
+     * 留给异步渲染), 或者停在图鉴之类的第三页。
      */
     handleIdle(now) {
+      if (isOnHomeTab()) {
+        this.emptySince = null;
+        return;
+      }
       if (this.isOnMarket()) {
-        this.homeIdleSince = null;
-        if (!this.homeWorkPending) {
-          this.emptySince = null;
-          return;
-        }
         if (this.emptySince === null) {
           this.emptySince = now;
           return;
@@ -726,29 +723,20 @@
         return;
       }
       this.emptySince = null;
-      if (this.homeIdleSince === null) {
-        this.homeIdleSince = now;
-        return;
-      }
-      if (now - this.homeIdleSince < HOME_IDLE_GRACE) return;
-      this.homeIdleSince = null;
-      if (isOnHomeTab()) {
-        this.homeWorkPending = false;
-        this.switchTab(DOCK_LABEL.market);
-        return;
-      }
-      this.switchTab(
-        this.homeWorkPending ? DOCK_LABEL.home : DOCK_LABEL.market
-      );
+      this.switchTab(DOCK_LABEL.home);
     }
     /**
      * 当前是否停在市场页
      *
      * 货架空着的时候页面上一个 `article` 都没有, 只靠元素判断会把
-     * 市场页误认成主页, 所以再看一眼导航标签。
+     * 市场页误认成主页; 反过来 SPA 也可能留着上一页的 `article`,
+     * 把主页误认成市场。所以只要导航标签渲染出来了就以它为准,
+     * 没有激活标签时才退回看元素。
      */
     isOnMarket() {
-      return document.querySelector(SEL.offer) !== null || isActiveTab(DOCK_LABEL.market);
+      if (getActiveTab() !== null)
+        return isActiveTab(DOCK_LABEL.market);
+      return document.querySelector(SEL.offer) !== null;
     }
     /**
      * 切换导航标签, 已经在该页时不点
@@ -762,10 +750,6 @@
     switchTab(label) {
       if (isActiveTab(label)) return false;
       return clickTab(label);
-    }
-    /** 标记主页可能来了新卡包 */
-    markHomeWork() {
-      this.homeWorkPending = true;
     }
   }
   const autoOpener = new AutoOpener();

@@ -8,8 +8,8 @@ import {
 } from 'vitest';
 import {
     CHEST_MAX_TRIES,
-    HOME_IDLE_GRACE,
     MARKET_EMPTY_GRACE,
+    MARKET_JUMP_GAP,
 } from '../src/const/timing.ts';
 import { autoOpener } from '../src/core/autoOpener.ts';
 import { runtimeState } from '../src/store/runtimeState.ts';
@@ -185,7 +185,7 @@ describe('tick 的优先级', () => {
 
 describe('市场页领取', () => {
     it('在市场页点第一张可领取卡片', () => {
-        mountDock();
+        mountDock('市场');
         mount(
             '<article class="Tnmroa_offer" data-taken="false">' +
                 '<button>领取</button></article>',
@@ -294,7 +294,7 @@ describe('开卡包', () => {
 
 describe('空闲驻留', () => {
     /**
-     * 驻留判定带着「主页还有没有待办」这类跨帧状态, 同一个单例里
+     * 驻留判定带着「哪个角标数字已经处理过」这类跨帧状态, 同一个单例里
      * 跑会互相污染, 每个用例都拿一份全新的模块图。
      */
     const freshOpener = async () => {
@@ -314,41 +314,76 @@ describe('空闲驻留', () => {
         );
     };
 
-    it('市场页没货且主页没有待办时原地驻留, 不切任何页', async () => {
-        const { opener } = await freshOpener();
-        mountDock('市场');
-        mountEmptyMarket();
-        const homeClicks = countClicks(getTab('主页'));
-        const marketClicks = countClicks(getTab('市场'));
-
-        opener.tick();
-        vi.advanceTimersByTime(MARKET_EMPTY_GRACE * 2);
-        opener.tick();
-
-        expect(homeClicks()).toBe(0);
-        expect(marketClicks()).toBe(0);
-    });
-
-    it('驻留市场时残留角标不会把页面推向市场或主页', async () => {
-        const { opener } = await freshOpener();
-        mountDock('市场');
-        mountEmptyMarket();
+    /** 造一个导航栏角标 */
+    const mountBadge = (text: string): void => {
         const badge = document.createElement('span');
         badge.className = 'Tnmroa_dockBadge';
-        badge.textContent = '3';
+        badge.textContent = text;
         document.body.appendChild(badge);
+    };
+
+    /** 改写角标上的数字 */
+    const setBadge = (text: string): void => {
+        const badge = document.querySelector('.Tnmroa_dockBadge');
+        if (!badge) throw new Error('角标未挂载');
+        badge.textContent = text;
+    };
+
+    /** 把激活状态挪到指定标签 */
+    const setActiveTab = (label: string): void => {
+        for (const tab of document.querySelectorAll(
+            '.Tnmroa_dockTab',
+        )) {
+            tab.removeAttribute('aria-current');
+        }
+        getTab(label).setAttribute('aria-current', 'page');
+    };
+
+    it('市场页没货时宽限内不急着走', async () => {
+        const { opener } = await freshOpener();
+        mountDock('市场');
+        mountEmptyMarket();
         const homeClicks = countClicks(getTab('主页'));
         const marketClicks = countClicks(getTab('市场'));
 
         opener.tick();
-        vi.advanceTimersByTime(MARKET_EMPTY_GRACE * 2);
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE - 1);
         opener.tick();
 
         expect(homeClicks()).toBe(0);
         expect(marketClicks()).toBe(0);
     });
 
-    it('主页有待办时市场空等宽限后回主页', async () => {
+    it('市场页没货超过宽限就回主页驻留', async () => {
+        const { opener } = await freshOpener();
+        mountDock('市场');
+        mountEmptyMarket();
+        const homeClicks = countClicks(getTab('主页'));
+        const marketClicks = countClicks(getTab('市场'));
+
+        opener.tick();
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
+        opener.tick();
+
+        expect(homeClicks()).toBe(1);
+        expect(marketClicks()).toBe(0);
+    });
+    it('驻留市场时残留角标只把页面送回主页', async () => {
+        const { opener } = await freshOpener();
+        mountDock('市场');
+        mountEmptyMarket();
+        mountBadge('3');
+        const homeClicks = countClicks(getTab('主页'));
+        const marketClicks = countClicks(getTab('市场'));
+
+        opener.tick();
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
+        opener.tick();
+
+        expect(homeClicks()).toBe(1);
+        expect(marketClicks()).toBe(0);
+    });
+    it('领完最后一张后市场没货, 宽限过后回主页', async () => {
         const { opener } = await freshOpener();
         mountDock('市场');
         mount(
@@ -357,7 +392,7 @@ describe('空闲驻留', () => {
         );
         const homeClicks = countClicks(getTab('主页'));
 
-        // 领完这一张, 主页队列多了一份活
+        // 领掉货架上这唯一的一张
         opener.tick();
         expect(homeClicks()).toBe(0);
 
@@ -373,24 +408,73 @@ describe('空闲驻留', () => {
 
         expect(homeClicks()).toBe(1);
     });
-
-    it('主页空闲超过宽限后去市场驻留', async () => {
+    it('主页空闲时原地驻留, 不主动去市场', async () => {
         const { opener } = await freshOpener();
         mountDock('主页');
         const marketClicks = countClicks(getTab('市场'));
+        const homeClicks = countClicks(getTab('主页'));
 
-        opener.tick();
+        for (let i = 0; i < 5; i++) {
+            opener.tick();
+            vi.advanceTimersByTime(MARKET_JUMP_GAP);
+        }
+
         expect(marketClicks()).toBe(0);
-
-        vi.advanceTimersByTime(HOME_IDLE_GRACE - 1);
-        opener.tick();
-        expect(marketClicks()).toBe(0);
-
-        vi.advanceTimersByTime(1);
-        opener.tick();
-        expect(marketClicks()).toBe(1);
+        expect(homeClicks()).toBe(0);
     });
 
+    it('角标变大时去一次市场, 领完回主页后同一数字不再推回去', async () => {
+        const { opener } = await freshOpener();
+        mountDock('主页');
+        mountBadge('3');
+        const marketClicks = countClicks(getTab('市场'));
+        const homeClicks = countClicks(getTab('主页'));
+
+        // 第一次看到这个角标: 去市场
+        opener.tick();
+        expect(marketClicks()).toBe(1);
+
+        // 市场里没货, 宽限过后回主页
+        mountEmptyMarket();
+        opener.tick();
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
+        opener.tick();
+        expect(homeClicks()).toBe(1);
+
+        // 角标还是 3, 主页又空着: 也不该再往市场跳
+        for (let i = 0; i < 10; i++) {
+            opener.tick();
+            vi.advanceTimersByTime(MARKET_JUMP_GAP);
+        }
+
+        expect(marketClicks()).toBe(1);
+        expect(homeClicks()).toBe(1);
+    });
+
+    it('角标在 0 与数字之间抖动时按最小间隔限流', async () => {
+        const { opener } = await freshOpener();
+        mountDock('主页');
+        mountBadge('3');
+        const marketClicks = countClicks(getTab('市场'));
+
+        opener.tick();
+        expect(marketClicks()).toBe(1);
+
+        // 人回到主页, 角标归零之后又变回 3
+        setActiveTab('主页');
+        setBadge('0');
+        opener.tick();
+        setBadge('3');
+
+        vi.advanceTimersByTime(MARKET_JUMP_GAP - 1);
+        opener.tick();
+        expect(marketClicks()).toBe(1);
+
+        // 过了最小间隔才允许再跑一趟
+        vi.advanceTimersByTime(1);
+        opener.tick();
+        expect(marketClicks()).toBe(2);
+    });
     it('主页一直有卡包时不会去市场驻留', async () => {
         const { opener } = await freshOpener();
         mountDock('主页');
@@ -401,24 +485,22 @@ describe('空闲驻留', () => {
 
         for (let i = 0; i < 5; i++) {
             opener.tick();
-            vi.advanceTimersByTime(HOME_IDLE_GRACE);
+            vi.advanceTimersByTime(MARKET_JUMP_GAP);
         }
 
         expect(marketClicks()).toBe(0);
     });
-
-    it('停在图鉴标签且主页没有待办时回到市场驻留', async () => {
+    it('停在图鉴标签时回到主页', async () => {
         const { opener } = await freshOpener();
         mountDock('图鉴');
+        const homeClicks = countClicks(getTab('主页'));
         const marketClicks = countClicks(getTab('市场'));
 
         opener.tick();
-        vi.advanceTimersByTime(HOME_IDLE_GRACE);
-        opener.tick();
 
-        expect(marketClicks()).toBe(1);
+        expect(homeClicks()).toBe(1);
+        expect(marketClicks()).toBe(0);
     });
-
     it('领完回主页后, 残留角标不会再把人推回市场', async () => {
         const { opener } = await freshOpener();
         mountDock('市场');
@@ -426,52 +508,42 @@ describe('空闲驻留', () => {
             '<article class="Tnmroa_offer" data-taken="false">' +
                 '<button>领取</button></article>',
         );
-        const badge = document.createElement('span');
-        badge.className = 'Tnmroa_dockBadge';
-        badge.textContent = '3';
-        document.body.appendChild(badge);
+        mountBadge('3');
+        const homeClicks = countClicks(getTab('主页'));
+        const marketClicks = countClicks(getTab('市场'));
 
-        // 领一张, 主页队列多一份活; 角标没跟着清零
+        // 领一张; 角标没跟着清零
         opener.tick();
 
         // 卡片被领完, 市场这一刻没货
         document
             .querySelector('article')
             ?.setAttribute('data-taken', 'true');
+        opener.tick();
         vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
         opener.tick();
 
-        // 换到主页: 把卡片拿走, 导航切到主页, 残留角标还在
-        document.querySelector('article')?.remove();
-        const home = getTab('主页');
-        for (const tab of document.querySelectorAll(
-            '.Tnmroa_dockTab',
-        )) {
-            tab.removeAttribute('aria-current');
-        }
-        home.setAttribute('aria-current', 'page');
-        const marketClicks = countClicks(getTab('市场'));
+        // 已经回到主页, 残留角标还在
+        expect(homeClicks()).toBe(1);
 
         // 主页没有卡包可开, 只靠角标驱动
         for (let i = 0; i < 10; i++) {
             opener.tick();
-            vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
+            vi.advanceTimersByTime(MARKET_JUMP_GAP);
         }
 
-        // 最多过去一次就停住, 不该来回闪
-        expect(marketClicks()).toBeLessThanOrEqual(1);
+        expect(marketClicks()).toBe(0);
     });
-
     it('驻留市场期间货架刷新后接着领取', async () => {
         const { opener, state } = await freshOpener();
         mountDock('市场');
         mountEmptyMarket();
 
         opener.tick();
-        vi.advanceTimersByTime(MARKET_EMPTY_GRACE * 2);
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE - 1);
         opener.tick();
 
-        // 货架刷新出新的一批
+        // 宽限还没过, 货架刷新出新的一批
         const article = document.querySelector('article');
         if (!article) throw new Error('卡片未挂载');
         article.setAttribute('data-taken', 'false');

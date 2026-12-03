@@ -5,12 +5,13 @@ import {
     CHEST_MAX_TRIES,
     CHEST_MUTE_MS,
     CLAIM_GAP,
-    HOME_IDLE_GRACE,
     MARKET_EMPTY_GRACE,
+    MARKET_JUMP_GAP,
     SAFE_COOLDOWN,
 } from '../const/timing.ts';
 import {
     clickTab,
+    getActiveTab,
     isActiveTab,
     isOnHomeTab,
     readBadge,
@@ -20,7 +21,6 @@ import {
     claimAll,
     findSpecialClaim,
     firstClaimable,
-    setClaimWorkListener,
 } from '../market/claim.ts';
 import { runtimeState } from '../store/runtimeState.ts';
 import { autoOpenConfig } from '../store/userConfigStore.ts';
@@ -33,8 +33,8 @@ import { logger } from '../util/logger.ts';
  * 可干时再交给 `handleIdle` 决定停在哪一页, 两件事分开之后页面的去留
  * 才不会被「这一帧没点到东西」误判。
  *
- * 驻留循环: 主页开包 → 队列空 → 去市场驻留 → 货架刷新 → 领取
- * → 回主页开包, 中间没有多余切页。
+ * 驻留循环: 主页开包 → 队列空 → 停在主页等角标 → 角标变大 → 去
+ * 市场领 → 回主页开包。空闲时永远驻留主页, 不主动往市场跑。
  */
 class AutoOpener {
     private timer: ReturnType<typeof setInterval> | null = null;
@@ -44,17 +44,6 @@ class AutoOpener {
 
     /** 市场页连续没有可领取项的起始时间 (ms), null 表示当前有货 */
     private emptySince: number | null = null;
-
-    /** 主页连续没有任务的起始时间 (ms), null 表示当前有任务 */
-    private homeIdleSince: number | null = null;
-
-    /**
-     * 主页是否可能有待开卡包
-     *
-     * 领取 / 开包 / 点宝箱之后置真, 主页确认空闲后置假。市场空着的
-     * 时候只有它为真才回主页, 否则原地驻留等货架刷新。
-     */
-    private homeWorkPending = false;
 
     /** 宝箱连续点击次数 */
     private chestTries = 0;
@@ -66,16 +55,20 @@ class AutoOpener {
     private chestMutedUntil = 0;
 
     /**
-     * 上一次为了哪个角标数字去过市场, -1 表示没有
+     * 上一次让循环动身去市场的角标数字
      *
-     * 站点领完之后角标不一定会立刻清零, 不记住这个数字的话, 从市场
-     * 回到主页会立刻被同一个数字再推回去, 主页与市场来回闪。
+     * 只认「变大」: 站点角标不会立刻清零, 残留的同一个数字不能再把人
+     * 推回市场; 归零表示这一批领完了, 之后再变大才算新货。
      */
-    private handledBadge = -1;
+    private lastBadge = 0;
 
-    constructor() {
-        setClaimWorkListener(() => this.markHomeWork());
-    }
+    /**
+     * 上一次因角标跳市场的时刻 (ms), 负无穷表示还没跳过
+     *
+     * 角标在 3 与 0 之间抖动时, 每次归零再变大都会满足「变大」的条件,
+     * 用它给跳转频率兜一个下限。
+     */
+    private lastBadgeJumpAt = Number.NEGATIVE_INFINITY;
 
     /** 主循环是否在跑 */
     get running(): boolean {
@@ -116,7 +109,6 @@ class AutoOpener {
         try {
             const now = performance.now();
             if (this.doWork(now)) {
-                this.homeIdleSince = null;
                 this.emptySince = null;
                 return;
             }
@@ -143,6 +135,16 @@ class AutoOpener {
 
         // 市场领取: 领到就继续, 领不到说明这一刻没货
         if (this.isOnMarket()) {
+            // 人都已经在市场页了, 这个数字就算处理过, 领完回主页
+            // 不会再被同一个残留数字推回来; 归零表示这一批领完了。
+            const onMarketBadge = readBadge();
+            if (onMarketBadge === 0) this.lastBadge = 0;
+            else
+                this.lastBadge = Math.max(
+                    this.lastBadge,
+                    onMarketBadge,
+                );
+
             if (runtimeState.isClaiming) return true;
 
             const button = firstClaimable() ?? findSpecialClaim();
@@ -153,25 +155,25 @@ class AutoOpener {
                 hit(button, SAFE_COOLDOWN)
             ) {
                 this.lastClaimAt = now;
-                // 这个角标数字此刻已处理过, 领完回主页时不再据它跳回来
-                this.handledBadge = readBadge();
                 runtimeState.addClaimed();
-                this.markHomeWork();
             }
             return true;
         }
 
-        // 角标有数字说明市场有新东西; 驻留市场时不走这一步,
-        // 同一个数字也只去一次, 否则残留角标会把人反复推去市场。
+        // 角标变大才说明市场上了新货; 同一个数字只去一次,
+        // 归零之后再变大才算下一批。MARKET_JUMP_GAP 挡住 3 → 0 → 3
+        // 这种抖动, 否则数字来回跳就会把页面反复推去市场。
         const badge = readBadge();
         if (badge === 0) {
-            this.handledBadge = -1;
+            this.lastBadge = 0;
         } else if (
-            badge !== this.handledBadge &&
+            badge > this.lastBadge &&
+            now - this.lastBadgeJumpAt >= MARKET_JUMP_GAP &&
             this.switchTab(DOCK_LABEL.market)
         ) {
             // 真的跳过去了才算处理过, 被导航冷却挡下的话下一帧重试
-            this.handledBadge = badge;
+            this.lastBadge = badge;
+            this.lastBadgeJumpAt = now;
             return true;
         }
 
@@ -183,8 +185,6 @@ class AutoOpener {
             }
             if (hit(chest.button, CHEST_COOLDOWN)) {
                 runtimeState.addChest();
-                // 宝箱会开出卡包, 主页队列多了一份活
-                this.markHomeWork();
                 this.chestTries++;
                 if (this.chestTries >= CHEST_MAX_TRIES) {
                     this.chestMutedUntil = now + CHEST_MUTE_MS;
@@ -211,20 +211,19 @@ class AutoOpener {
     /**
      * 空闲时决定停在哪一页
      *
-     * 两边都不给「这一帧没任务」立刻切走的机会: 回主页前等
-     * `MARKET_EMPTY_GRACE`, 离开主页前等 `HOME_IDLE_GRACE`。
+     * 主页就是驻留终点: 停在主页就什么都不做, 等角标把循环叫去市场。
+     * 只会因为两件事离开当前页 —— 市场没货 (给 `MARKET_EMPTY_GRACE`
+     * 留给异步渲染), 或者停在图鉴之类的第三页。
      */
     private handleIdle(now: number): void {
+        // 主页空闲: 就地驻留, 不主动去市场
+        if (isOnHomeTab()) {
+            this.emptySince = null;
+            return;
+        }
+
         if (this.isOnMarket()) {
-            this.homeIdleSince = null;
-
-            // 主页没有待办: 原地驻留, 等货架刷新
-            if (!this.homeWorkPending) {
-                this.emptySince = null;
-                return;
-            }
-
-            // 刚领完包: 宽限一下再回主页开
+            // 市场没货: 宽限一下再回主页, 避免把「还在渲染」当成空货架
             if (this.emptySince === null) {
                 this.emptySince = now;
                 return;
@@ -236,42 +235,23 @@ class AutoOpener {
             return;
         }
 
+        // 停在图鉴、奖杯之类的标签: 回到驻留的主页
         this.emptySince = null;
-
-        if (this.homeIdleSince === null) {
-            this.homeIdleSince = now;
-            return;
-        }
-        if (now - this.homeIdleSince < HOME_IDLE_GRACE) return;
-
-        this.homeIdleSince = null;
-
-        if (isOnHomeTab()) {
-            // 主页确认没有活可干, 去市场驻留等刷新
-            this.homeWorkPending = false;
-            this.switchTab(DOCK_LABEL.market);
-            return;
-        }
-
-        // 停在图鉴、奖杯之类的标签: 回到有活的那一页
-        this.switchTab(
-            this.homeWorkPending
-                ? DOCK_LABEL.home
-                : DOCK_LABEL.market,
-        );
+        this.switchTab(DOCK_LABEL.home);
     }
 
     /**
      * 当前是否停在市场页
      *
      * 货架空着的时候页面上一个 `article` 都没有, 只靠元素判断会把
-     * 市场页误认成主页, 所以再看一眼导航标签。
+     * 市场页误认成主页; 反过来 SPA 也可能留着上一页的 `article`,
+     * 把主页误认成市场。所以只要导航标签渲染出来了就以它为准,
+     * 没有激活标签时才退回看元素。
      */
     private isOnMarket(): boolean {
-        return (
-            document.querySelector(SEL.offer) !== null ||
-            isActiveTab(DOCK_LABEL.market)
-        );
+        if (getActiveTab() !== null)
+            return isActiveTab(DOCK_LABEL.market);
+        return document.querySelector(SEL.offer) !== null;
     }
 
     /**
@@ -286,11 +266,6 @@ class AutoOpener {
     private switchTab(label: string): boolean {
         if (isActiveTab(label)) return false;
         return clickTab(label);
-    }
-
-    /** 标记主页可能来了新卡包 */
-    private markHomeWork(): void {
-        this.homeWorkPending = true;
     }
 }
 

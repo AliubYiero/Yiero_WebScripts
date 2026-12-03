@@ -11,7 +11,6 @@ import {
     countClaimable,
     findSpecialClaim,
     firstClaimable,
-    setClaimWorkListener,
 } from '../src/market/claim.ts';
 import { runtimeState } from '../src/store/runtimeState.ts';
 
@@ -60,7 +59,6 @@ afterEach(() => {
     vi.useRealTimers();
     document.body.innerHTML = '';
     runtimeState.setClaiming(false);
-    setClaimWorkListener(null);
 });
 
 describe('firstClaimable', () => {
@@ -208,50 +206,5 @@ describe('claimAll', () => {
         await task;
 
         expect(runtimeState.isClaiming).toBe(false);
-    });
-});
-
-describe('setClaimWorkListener', () => {
-    it('每领到一个就通知一次', async () => {
-        createOffer(false);
-        createOffer(false);
-
-        let notified = 0;
-        setClaimWorkListener(() => {
-            notified++;
-        });
-
-        const task = claimAll();
-        await vi.advanceTimersByTimeAsync(1000);
-        await task;
-
-        expect(notified).toBe(2);
-    });
-
-    it('没有可领取项时不通知', async () => {
-        let notified = 0;
-        setClaimWorkListener(() => {
-            notified++;
-        });
-
-        await claimAll();
-
-        expect(notified).toBe(0);
-    });
-
-    it('传 null 之后不再通知', async () => {
-        createOffer(false);
-
-        let notified = 0;
-        setClaimWorkListener(() => {
-            notified++;
-        });
-        setClaimWorkListener(null);
-
-        const task = claimAll();
-        await vi.advanceTimersByTimeAsync(1000);
-        await task;
-
-        expect(notified).toBe(0);
     });
 });

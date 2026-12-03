@@ -76,26 +76,6 @@ const wait = (ms: number): Promise<void> =>
     });
 
 /**
- * 通知: 刚领到的卡包进了主页队列
- *
- * 这是「市场空着要不要回主页」的唯一依据, 因为领取是主页出现
- * 新卡包的主要原因。用回调注入而不是直接引主循环, 避免市场模块
- * 反过来依赖主循环。
- */
-let onWorkClaimed: (() => void) | null = null;
-
-/**
- * 登记领取成功的回调
- *
- * @param listener 领取成功时调用, 传 null 取消登记
- */
-export const setClaimWorkListener = (
-    listener: (() => void) | null,
-): void => {
-    onWorkClaimed = listener;
-};
-
-/**
  * 一次性领完市场页上所有可领取项
  *
  * 覆盖商品卡片和特殊领取按钮, 正在领取时重复调用会直接返回。
@@ -114,7 +94,6 @@ export const claimAll = async (): Promise<void> => {
             done.add(button);
             if (hit(button, SAFE_COOLDOWN)) {
                 runtimeState.addClaimed();
-                onWorkClaimed?.();
             }
             await wait(CLAIM_GAP);
         }
