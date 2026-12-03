@@ -19,21 +19,41 @@ const mount = (html: string): void => {
     document.body.insertAdjacentHTML('beforeend', html);
 };
 
+/** 导航栏上的四个标签, 与新版页面一致 */
+const DOCK_LABELS = ['主页', '图鉴', '奖杯', '市场'];
+
+/** 导航栏上的标签按钮 */
+const dockTabs = (): NodeListOf<HTMLButtonElement> =>
+    document.querySelectorAll<HTMLButtonElement>(
+        '[data-vt-dock] button',
+    );
+
 /**
  * 造底部导航栏, 并让其中一个标签处于激活状态
  *
- * 点击标签会像真实页面一样把 aria-current 挪过去, 否则「点了市场却
- * 还停在主页」的模拟会让驻留判定永远看到旧状态。
+ * 新版导航是 `nav[data-vt-dock]` 里四个「图标 + 文本」的按钮, 市场
+ * 标签后面可能还跟着一个 `small` 角标。点击标签会像真实页面一样把
+ * aria-current 挪过去, 否则「点了市场却还停在主页」的模拟会让驻留判定
+ * 永远看到旧状态。
  */
 const mountDock = (active: string = '主页'): void => {
     const nav = document.createElement('nav');
-    nav.className = 'Tnmroa_dock';
+    nav.setAttribute('data-vt-dock', '');
+    nav.setAttribute('aria-label', '游戏导航');
     const buttons: HTMLButtonElement[] = [];
 
-    for (const label of ['主页', '市场', '图鉴']) {
+    for (const label of DOCK_LABELS) {
         const button = document.createElement('button');
-        button.className = 'Tnmroa_dockTab';
-        button.textContent = label;
+        button.type = 'button';
+
+        const icon = document.createElementNS(
+            'http://www.w3.org/2000/svg',
+            'svg',
+        );
+        icon.setAttribute('class', 'tabler-icon');
+        button.appendChild(icon);
+        button.appendChild(document.createTextNode(label));
+
         if (label === active) {
             button.setAttribute('aria-current', 'page');
         }
@@ -61,12 +81,36 @@ const countClicks = (element: Element): (() => number) => {
 
 /** 取导航栏上指定文案的标签 */
 const getTab = (label: string): HTMLElement => {
-    const tabs =
-        document.querySelectorAll<HTMLElement>('.Tnmroa_dockTab');
-    for (const tab of tabs) {
-        if (tab.textContent === label) return tab;
+    for (const tab of dockTabs()) {
+        if ((tab.textContent ?? '').includes(label)) return tab;
     }
     throw new Error(`找不到标签: ${label}`);
+};
+
+/** 把市场标签的角标写成指定文本, 没有角标就补一个 */
+const mountBadge = (text: string): void => {
+    const market = getTab('市场');
+    let badge = market.querySelector('small');
+    if (!badge) {
+        badge = document.createElement('small');
+        market.appendChild(badge);
+    }
+    badge.textContent = text;
+};
+
+/** 改写角标上的数字 */
+const setBadge = (text: string): void => {
+    const badge = getTab('市场').querySelector('small');
+    if (!badge) throw new Error('角标未挂载');
+    badge.textContent = text;
+};
+
+/** 把激活状态挪到指定标签 */
+const setActiveTab = (label: string): void => {
+    for (const tab of dockTabs()) {
+        tab.removeAttribute('aria-current');
+    }
+    getTab(label).setAttribute('aria-current', 'page');
 };
 
 beforeEach(() => {
@@ -160,17 +204,27 @@ describe('tick 的优先级', () => {
         expect(advanceClicks()).toBe(1);
     });
 
-    it('角标有数字时跳到市场', () => {
+    it('市场标签带角标时跳到市场', () => {
         mountDock();
-        const badge = document.createElement('span');
-        badge.className = 'Tnmroa_dockBadge';
-        badge.textContent = '2';
-        document.body.appendChild(badge);
+        mountBadge('2');
         const marketClicks = countClicks(getTab('市场'));
 
         autoOpener.tick();
 
         expect(marketClicks()).toBe(1);
+    });
+
+    it('角标挂在导航栏外面时不算数', () => {
+        mountDock();
+        const stray = document.createElement('span');
+        stray.className = 'Tnmroa_dockBadge';
+        stray.textContent = '2';
+        document.body.appendChild(stray);
+        const marketClicks = countClicks(getTab('市场'));
+
+        autoOpener.tick();
+
+        expect(marketClicks()).toBe(0);
     });
 
     it('角标为 0 时不会跳市场', () => {
@@ -312,31 +366,6 @@ describe('空闲驻留', () => {
         mount(
             '<article class="Tnmroa_offer" data-taken="true"></article>',
         );
-    };
-
-    /** 造一个导航栏角标 */
-    const mountBadge = (text: string): void => {
-        const badge = document.createElement('span');
-        badge.className = 'Tnmroa_dockBadge';
-        badge.textContent = text;
-        document.body.appendChild(badge);
-    };
-
-    /** 改写角标上的数字 */
-    const setBadge = (text: string): void => {
-        const badge = document.querySelector('.Tnmroa_dockBadge');
-        if (!badge) throw new Error('角标未挂载');
-        badge.textContent = text;
-    };
-
-    /** 把激活状态挪到指定标签 */
-    const setActiveTab = (label: string): void => {
-        for (const tab of document.querySelectorAll(
-            '.Tnmroa_dockTab',
-        )) {
-            tab.removeAttribute('aria-current');
-        }
-        getTab(label).setAttribute('aria-current', 'page');
     };
 
     it('市场页没货时宽限内不急着走', async () => {

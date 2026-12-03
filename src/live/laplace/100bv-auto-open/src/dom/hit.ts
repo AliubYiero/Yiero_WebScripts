@@ -36,20 +36,22 @@ export const hit = (
 };
 
 /**
- * 点击选择器命中的第一个元素
+ * 点击定位函数给出的目标
  *
- * @param selector 选择器
+ * 定位函数返回的是元素或 null, 所以这里直接收元素; 该元素当前可点
+ * 即为「这一帧有活」, 即便实际点击被冷却挡下也算。
+ *
+ * @param element 定位函数的返回值
  * @param cooldown 冷却时间 (ms)
  * @param onHit 点击成功后的回调
- * @returns 选择器是否命中了可点击元素
+ * @returns 目标是否存在且可点击
  */
-export const clickFirst = (
-    selector: string,
+export const hitTarget = (
+    element: HTMLElement | null,
     cooldown: number,
     onHit?: () => void,
 ): boolean => {
-    const element = document.querySelector<HTMLElement>(selector);
-    if (!element || !canClick(element)) return false;
+    if (element === null || !canClick(element)) return false;
 
     if (hit(element, cooldown)) onHit?.();
     return true;

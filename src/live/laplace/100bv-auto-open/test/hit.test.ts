@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { clickFirst, hit } from '../src/dom/hit.ts';
+import { hit, hitTarget } from '../src/dom/hit.ts';
 import { autoOpenConfig } from '../src/store/userConfigStore.ts';
 
 /** 造一个挂在文档里的按钮 */
@@ -74,18 +74,17 @@ describe('hit', () => {
     });
 });
 
-describe('clickFirst', () => {
-    it('选择器没有命中时返回 false', () => {
-        expect(clickFirst('.missing', 0)).toBe(false);
+describe('hitTarget', () => {
+    it('定位函数返回 null 时返回 false', () => {
+        expect(hitTarget(null, 0)).toBe(false);
     });
 
-    it('命中可点击元素时点击并触发回调', () => {
+    it('目标可点击时点击并触发回调', () => {
         const button = createButton();
-        button.className = 'target';
         const clicks = countClicks(button);
         let called = 0;
 
-        const result = clickFirst('.target', 0, () => {
+        const result = hitTarget(button, 0, () => {
             called++;
         });
 
@@ -94,32 +93,34 @@ describe('clickFirst', () => {
         expect(called).toBe(1);
     });
 
-    it('元素不可点击时返回 false, 也不触发回调', () => {
+    it('目标不可点击时返回 false, 也不触发回调', () => {
         const button = createButton();
-        button.className = 'target';
         button.disabled = true;
+        const clicks = countClicks(button);
         let called = 0;
 
-        const result = clickFirst('.target', 0, () => {
+        const result = hitTarget(button, 0, () => {
             called++;
         });
 
         expect(result).toBe(false);
+        expect(clicks()).toBe(0);
         expect(called).toBe(0);
     });
 
     it('冷却未结束时返回 true 但不触发回调', () => {
         const button = createButton();
-        button.className = 'target';
+        const clicks = countClicks(button);
         let called = 0;
         const onHit = (): void => {
             called++;
         };
 
-        clickFirst('.target', 500, onHit);
-        const second = clickFirst('.target', 500, onHit);
+        hitTarget(button, 500, onHit);
+        const second = hitTarget(button, 500, onHit);
 
         expect(second).toBe(true);
+        expect(clicks()).toBe(1);
         expect(called).toBe(1);
     });
 });

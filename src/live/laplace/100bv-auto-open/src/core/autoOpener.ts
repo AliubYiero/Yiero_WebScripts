@@ -11,12 +11,11 @@ import {
 } from '../const/timing.ts';
 import {
     clickTab,
-    getActiveTab,
     isActiveTab,
     isOnHomeTab,
     readBadge,
 } from '../dom/dock.ts';
-import { clickFirst, hit } from '../dom/hit.ts';
+import { hit, hitTarget } from '../dom/hit.ts';
 import {
     claimAll,
     findSpecialClaim,
@@ -130,8 +129,14 @@ class AutoOpener {
      */
     private doWork(now: number): boolean {
         // 弹窗与翻卡优先级最高
-        if (clickFirst(SEL.go, SAFE_COOLDOWN)) return true;
-        if (clickFirst(SEL.advance, 0)) return true;
+        // 开包链路 (SEL.go / SEL.advance / SEL.pack) 还没迁移到定位
+        // 函数, 由 02 票换成 findOpenButton 等; 这里先按元素点击过渡。
+        const go = document.querySelector<HTMLElement>(SEL.go);
+        if (hitTarget(go, SAFE_COOLDOWN)) return true;
+        const advance = document.querySelector<HTMLElement>(
+            SEL.advance,
+        );
+        if (hitTarget(advance, 0)) return true;
 
         // 市场领取: 领到就继续, 领不到说明这一刻没货
         if (this.isOnMarket()) {
@@ -197,8 +202,9 @@ class AutoOpener {
             return true;
         }
 
+        const pack = document.querySelector<HTMLElement>(SEL.pack);
         if (
-            clickFirst(SEL.pack, SAFE_COOLDOWN, () =>
+            hitTarget(pack, SAFE_COOLDOWN, () =>
                 runtimeState.addPack(),
             )
         ) {
@@ -243,15 +249,13 @@ class AutoOpener {
     /**
      * 当前是否停在市场页
      *
-     * 货架空着的时候页面上一个 `article` 都没有, 只靠元素判断会把
-     * 市场页误认成主页; 反过来 SPA 也可能留着上一页的 `article`,
-     * 把主页误认成市场。所以只要导航标签渲染出来了就以它为准,
-     * 没有激活标签时才退回看元素。
+     * 只看导航标签: 货架空着的时候页面上一个商品卡都没有, 靠元素判断
+     * 会把市场页误认成主页; 反过来 SPA 也可能留着上一页的节点, 把主页
+     * 误认成市场。读不到激活标签时按「不在市场」处理, 交给驻留逻辑
+     * 把游离状态送回主页。
      */
     private isOnMarket(): boolean {
-        if (getActiveTab() !== null)
-            return isActiveTab(DOCK_LABEL.market);
-        return document.querySelector(SEL.offer) !== null;
+        return isActiveTab(DOCK_LABEL.market);
     }
 
     /**
