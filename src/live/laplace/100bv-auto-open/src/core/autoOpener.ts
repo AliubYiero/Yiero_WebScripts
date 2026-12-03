@@ -10,11 +10,11 @@ import {
     findSelectedPackOption,
     isOpeningPack,
     isPackExhausted,
+    readChestButton,
+    readPackPriority,
 } from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
-    CHEST_MAX_TRIES,
-    CHEST_MUTE_MS,
     CLAIM_GAP,
     MARKET_EMPTY_GRACE,
     MARKET_JUMP_GAP,
@@ -56,14 +56,21 @@ class AutoOpener {
     /** 市场页连续没有可领取项的起始时间 (ms), null 表示当前有货 */
     private emptySince: number | null = null;
 
-    /** 宝箱连续点击次数 */
-    private chestTries = 0;
+    /**
+     * 上一次点击时宝箱按钮上的数量, -1 表示这一批还没点过
+     *
+     * 站点现在点一次就把这一批宝箱全部领完, 数量没变说明已经点过,
+     * 再点只是空点; 按钮消失或数量归零后重置, 下一批重新点一次。
+     */
+    private chestLastOpenedCount = -1;
 
-    /** 上一次看到的宝箱数量 */
-    private chestLastCount = -1;
-
-    /** 宝箱静音截止时间 (ms) */
-    private chestMutedUntil = 0;
+    /**
+     * 上一次尝试撬走的选中品种, null 表示没有待验证的抢占
+     *
+     * 站点没响应切换时, 开包按钮会一直就绪却永远轮不到开包; 记下
+     * 这个货位, 同一次选中只抢一次, 之后放行当前品种。
+     */
+    private preemptedFrom: HTMLElement | null = null;
 
     /**
      * 上一次让循环动身去市场的角标数字
@@ -119,6 +126,7 @@ class AutoOpener {
     tick(): void {
         try {
             const now = performance.now();
+            this.observeChest();
             if (this.doWork(now)) {
                 this.emptySince = null;
                 return;
@@ -135,6 +143,22 @@ class AutoOpener {
     }
 
     /**
+     * 观察宝箱按钮, 同步「这一批领完没有」
+     *
+     * 不能只在 doWork 末尾看: 开包动画与市场分支会提前 return, 期间
+     * 按钮消失就观察不到, 新一批数量与上一批相同时会漏点。数量归零
+     * 或按钮整个消失都算这一批结束; 领取中的短暂 disabled 不算。
+     */
+    private observeChest(): void {
+        const chest = readChestButton();
+        // 数量解析不出来 (null) 不算归零: 那种按钮只点一次, 不能被
+        // 每轮的观察反复重置成「还没点过」。
+        if (chest === null || chest.count === 0) {
+            this.chestLastOpenedCount = -1;
+        }
+    }
+
+    /**
      * 有活就干一件
      *
      * @returns 本帧是否有任务, false 表示完全空闲, 交给驻留逻辑
@@ -146,10 +170,22 @@ class AutoOpener {
         // 开包动画播放期间页面处于「打开中」, 这段时间不要点任何东西
         if (isOpeningPack()) return true;
 
+        const openButton = findOpenButton();
+
+        // 开包按钮就绪时, 若当前品种档位更低而轨上还有更优先的品种,
+        // 先切过去再开。只在按钮就绪时抢占, 不会打断翻牌 / 收卡动画。
+        if (
+            openButton !== null &&
+            !this.isOnMarket() &&
+            this.switchToBetterPack()
+        ) {
+            return true;
+        }
+
         // 开包三步: 打开 -> 下一张 -> 收好卡片 (第四步「继续游戏」
         // 已经在最上面处理过, 它必须排在打开之前)
         if (
-            hitTarget(findOpenButton(), SAFE_COOLDOWN, () =>
+            hitTarget(openButton, SAFE_COOLDOWN, () =>
                 runtimeState.addPack(),
             )
         ) {
@@ -220,26 +256,17 @@ class AutoOpener {
         }
 
         const chest = findChest();
-        if (chest && now >= this.chestMutedUntil) {
-            if (chest.count !== this.chestLastCount) {
-                this.chestLastCount = chest.count;
-                this.chestTries = 0;
-            }
-            if (hit(chest.button, CHEST_COOLDOWN)) {
-                runtimeState.addChest();
-                this.chestTries++;
-                if (this.chestTries >= CHEST_MAX_TRIES) {
-                    this.chestMutedUntil = now + CHEST_MUTE_MS;
-                    this.chestTries = 0;
-                    logger.warn(
-                        '宝箱连点无效, 静音 30 秒 (可尝试打开「指针事件点击」)',
-                    );
-                }
-            }
-            return true;
-        }
+        if (chest === null) return false;
 
-        return false;
+        // 点一次就把这一批全部领完; 数量没变说明已经点过, 不再连点
+        if (
+            chest.count !== this.chestLastOpenedCount &&
+            hit(chest.button, CHEST_COOLDOWN)
+        ) {
+            this.chestLastOpenedCount = chest.count;
+            runtimeState.addChest();
+        }
+        return true;
     }
 
     /**
@@ -275,6 +302,19 @@ class AutoOpener {
     }
 
     /**
+     * 除当前选中外, 优先级最高的有货品种
+     *
+     * @param selected 当前选中的货位, 会被排除
+     */
+    private findBestOtherPack(
+        selected: HTMLElement | null,
+    ): HTMLButtonElement | null {
+        return findAvailablePackOption(
+            selected ? new Set([selected]) : undefined,
+        );
+    }
+
+    /**
      * 当前品种拆完后换到轨上下一个还有货的品种
      *
      * 只认「选中品种的持有量为 0」这一种情况: 持有量还有剩却点不到
@@ -288,23 +328,53 @@ class AutoOpener {
      */
     private switchExhaustedPack(): boolean {
         const selected = findSelectedPackOption();
-        if (selected !== null) {
-            // 选中的品种还有货: 不换
-            if (!isPackExhausted(selected)) return false;
-
-            const next = findAvailablePackOption(new Set([selected]));
-            if (next === null) return false;
-            return hitTarget(next, NAV_COOLDOWN);
+        // 选中的品种还有货: 不换
+        if (selected !== null && !isPackExhausted(selected)) {
+            return false;
         }
 
-        // 选中态消失有两种可能: 页面刚渲染还没选, 与站点把拆空的货位
-        // 连选中态一起摘掉。后者最需要换品种 —— 这时不能停手, 否则轨上
+        // 选中态可能是 null: 页面刚渲染还没选, 或站点把拆空的货位连
+        // 选中态一起摘掉。后者最需要换品种 —— 这时不能停手, 否则轨上
         // 明明还有货, 脚本却在主页永久空转。此时开包按钮已经在上一步
         // 试过且点不到, 所以替站点选一个还有货的货位是安全的。
-        const fallback = findAvailablePackOption();
-        if (fallback === null) return false;
+        const next = this.findBestOtherPack(selected);
+        if (next === null) return false;
 
-        return hitTarget(fallback, NAV_COOLDOWN);
+        return hitTarget(next, NAV_COOLDOWN);
+    }
+
+    /**
+     * 开包前抢占更高优先级的品种
+     *
+     * 只在开包按钮就绪时调用, 因此不会打断翻牌动画。当前品种还有货
+     * 但档位更低时也切走, 保证黄金真实主播包 / 真实主播包先开, 其次
+     * 是带「稀有」的品种, 基础包最后。
+     *
+     * 同档或更高档一律不动, 避免两个普通品种来回横跳; 当前品种拆完
+     * 的情况仍交给 `switchExhaustedPack`。
+     *
+     * 同一次选中只抢一次: 站点没响应切换时, 下一帧就放行当前品种,
+     * 不让开包按钮一直就绪却永远轮不到开包。
+     *
+     * @returns 本帧是否选中了更高优先级的候选 (冷却挡下的点击也算)
+     */
+    private switchToBetterPack(): boolean {
+        const selected = findSelectedPackOption();
+        if (selected === null) return false;
+
+        // 上次撬的品种仍是选中态: 站点没响应这次切换, 放行
+        if (selected === this.preemptedFrom) return false;
+        this.preemptedFrom = null;
+
+        const target = this.findBestOtherPack(selected);
+        if (target === null) return false;
+        if (readPackPriority(target) >= readPackPriority(selected)) {
+            return false;
+        }
+        if (!hitTarget(target, NAV_COOLDOWN)) return false;
+
+        this.preemptedFrom = selected;
+        return true;
     }
 
     /**

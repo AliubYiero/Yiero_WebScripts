@@ -263,6 +263,32 @@ export interface ChestTarget {
     count: number;
 }
 
+/** 宝箱按钮, 数量解析不出来时为 null */
+export interface ChestPresence {
+    /** 宝箱按钮 */
+    button: HTMLButtonElement;
+    /** 按钮上读出的数量, 文案里没有数字时为 null */
+    count: number | null;
+}
+
+/**
+ * 按文案定位宝箱按钮, 不看它当前是否可点
+ *
+ * 数量归零或领取中 disabled 时 `findChestButton` 不返回它, 但「这一
+ * 批领完没有」要靠按钮还在不在判断, 所以单独给一个不看状态的定位。
+ */
+export const readChestButton = (): ChestPresence | null => {
+    for (const button of document.querySelectorAll<HTMLButtonElement>(
+        'button',
+    )) {
+        const text = (button.textContent || '').trim();
+        if (!text.startsWith(CHEST_LABEL)) continue;
+
+        return { button, count: readCount(text) };
+    }
+    return null;
+};
+
 /**
  * 右上角的「宝箱 N」按钮
  *
@@ -274,20 +300,12 @@ export interface ChestTarget {
  * 业务信号, 文案与数量才是, 所以不再按图标认。
  */
 export const findChestButton = (): ChestTarget | null => {
-    for (const button of document.querySelectorAll<HTMLButtonElement>(
-        'button',
-    )) {
-        if (!canClick(button)) continue;
+    const chest = readChestButton();
+    if (chest === null) return null;
+    if (!canClick(chest.button)) return null;
+    if (chest.count !== null && chest.count <= 0) return null;
 
-        const text = (button.textContent || '').trim();
-        if (!text.startsWith(CHEST_LABEL)) continue;
-
-        const count = readCount(text);
-        if (count !== null && count <= 0) continue;
-
-        return { button, count: count ?? 0 };
-    }
-    return null;
+    return { button: chest.button, count: chest.count ?? 0 };
 };
 
 /**
@@ -391,32 +409,105 @@ export const findSelectedPackOption = (): HTMLButtonElement | null =>
     );
 
 /**
- * 从卡包货位的 `aria-label` 里读出持有量
+ * 品种的可读文案
+ *
+ * `aria-label` 带完整说明 (`基础包 · 1 张卡 · ×7`), 按钮文字通常
+ * 只有品种名; 两处都取, 站点把名字挪到哪一边都能读到。
+ *
+ * @param option 卡包轨上的货位
+ */
+const readPackLabel = (option: HTMLElement): string =>
+    `${option.getAttribute('aria-label') ?? ''} ${option.textContent ?? ''}`;
+
+/**
+ * 从卡包货位的文案里读出持有量
  *
  * 文案形如 `基础包 · 1 张卡 · ×7`, 尾部那段是持有量; 读不到时按 0
- * 记, 与改版前的行为一致。aria-label 不带 ×N 时退回按钮自己的文案
- * (持有量也可能只渲染在 `<b>×N</b>` 里)。
+ * 记, 与改版前的行为一致。持有量也可能只渲染在按钮自己的
+ * `<b>×N</b>` 里, 所以 `aria-label` 与按钮文字都要看。
  *
  * @param option 卡包轨上的货位
  */
 export const readPackStock = (option: HTMLElement): number => {
-    const sources = [
-        option.getAttribute('aria-label') ?? '',
-        option.textContent ?? '',
-    ];
-    for (const text of sources) {
-        const stock = /×\s*(\d+)/.exec(text);
-        if (stock) return parseCount(stock[1]);
-    }
-    return 0;
+    const stock = /×\s*(\d+)/.exec(readPackLabel(option));
+    return stock ? parseCount(stock[1]) : 0;
 };
 
 /** 该货位是否已经拆完 (持有量为 0) */
 export const isPackExhausted = (option: HTMLElement): boolean =>
     readPackStock(option) <= 0;
 
+/** 品种档位: 数字越小越先开 */
+const PACK_TIER = {
+    golden: 0,
+    real: 1,
+    rare: 2,
+    normal: 3,
+    basic: 4,
+} as const;
+
+/**
+ * 按名称命中的两个高优先档
+ *
+ * 「黄金真实主播包」本身含「真实主播包」, 靠数组顺序先命中黄金档,
+ * 不需要额外排除。
+ */
+const PACK_PRIORITY = [
+    { mark: '黄金真实主播包', tier: PACK_TIER.golden },
+    { mark: '真实主播包', tier: PACK_TIER.real },
+] as const;
+
+/** 名称带「稀有」的品种排在普通品种前面 */
+const RARE_PACK_MARK = '稀有';
+
+/** 基础包留到最后再开 */
+const BASIC_PACK_MARK = '基础包';
+
+/**
+ * 品种的优先级档位, 数字越小越先开
+ *
+ * 顺序: 黄金真实主播包 → 真实主播包 → 带「稀有」的品种 → 其余品种
+ * → 基础包。品种名是用户可见的开包策略, 而 `data-pack-key` 是带变体
+ * 编号的内部 id, 不能稳定表达稀有度, 所以按文案归类。
+ *
+ * @param option 卡包轨上的货位
+ */
+export const readPackPriority = (option: HTMLElement): number => {
+    const label = readPackLabel(option).replace(/\s+/g, '');
+    const matched = PACK_PRIORITY.find(({ mark }) =>
+        label.includes(mark),
+    );
+    if (matched !== undefined) return matched.tier;
+    if (label.includes(RARE_PACK_MARK)) return PACK_TIER.rare;
+    if (label.includes(BASIC_PACK_MARK)) return PACK_TIER.basic;
+    return PACK_TIER.normal;
+};
+
+/**
+ * 卡包轨上还有货、且点得动的品种, 按优先级排序
+ *
+ * 同档位内部保持页面顺序 (`Array.prototype.sort` 是稳定排序),
+ * 两个同档品种不会来回横跳。
+ *
+ * @param exclude 已经试过的货位, 会被跳过
+ */
+export const listAvailablePackOptions = (
+    exclude?: Set<Element>,
+): HTMLButtonElement[] =>
+    listPackOptions()
+        .filter(
+            (option) =>
+                !exclude?.has(option) &&
+                !isPackExhausted(option) &&
+                canClick(option),
+        )
+        .sort((a, b) => readPackPriority(a) - readPackPriority(b));
+
 /**
  * 卡包轨上下一个还有货、且点得动的品种
+ *
+ * 返回的是优先级最高的那个: 黄金真实主播包拆完才会轮到真实主播包,
+ * 再往后是带「稀有」的品种与普通品种, 基础包最后。
  *
  * 持有量为 0 的货位可能还留在轨上, 但点了也拆不出东西; disabled 的
  * 货位 (例如等级没解锁) 同样跳过。
@@ -426,9 +517,4 @@ export const isPackExhausted = (option: HTMLElement): boolean =>
 export const findAvailablePackOption = (
     exclude?: Set<Element>,
 ): HTMLButtonElement | null =>
-    listPackOptions().find(
-        (option) =>
-            !exclude?.has(option) &&
-            !isPackExhausted(option) &&
-            canClick(option),
-    ) ?? null;
+    listAvailablePackOptions(exclude)[0] ?? null;

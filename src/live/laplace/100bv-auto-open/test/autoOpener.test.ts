@@ -11,7 +11,6 @@ import {
     listPackOptions,
 } from '../src/const/selector.ts';
 import {
-    CHEST_MAX_TRIES,
     CLAIM_GAP,
     MARKET_EMPTY_GRACE,
     MARKET_JUMP_GAP,
@@ -426,27 +425,126 @@ describe('宝箱', () => {
         expect(runtimeState.snapshot.chests).toBe(before);
     });
 
-    it('连续点无效到上限后静音', async () => {
-        // 单例的宝箱计数会被同文件其它用例污染, 这里取一份全新实例
+    it('一次点击就领完一批, 数量没变时不再连点', async () => {
+        // 单例的宝箱状态会被同文件其它用例污染, 这里取一份全新实例
         vi.resetModules();
         const { autoOpener: freshOpener } = await import(
             '../src/core/autoOpener.ts'
         );
 
         mountDock();
-        const clicks = mountChest();
+        const clicks = mountChest('宝箱 5');
 
-        // 每次等过宝箱冷却再点, 计数不会因为数量变化而重置
-        for (let i = 0; i < CHEST_MAX_TRIES; i++) {
-            freshOpener.tick();
-            vi.advanceTimersByTime(1000);
-        }
-        expect(clicks()).toBe(CHEST_MAX_TRIES);
-
-        // 静音期间不再点击
         freshOpener.tick();
-        vi.advanceTimersByTime(1000);
-        expect(clicks()).toBe(CHEST_MAX_TRIES);
+        expect(clicks()).toBe(1);
+
+        // 按钮还在、数量也没变: 这一批已经点过, 不再连点
+        for (let i = 0; i < 3; i++) {
+            vi.advanceTimersByTime(5000);
+            freshOpener.tick();
+        }
+
+        expect(clicks()).toBe(1);
+    });
+
+    it('宝箱消失后新的一批再点一次', async () => {
+        vi.resetModules();
+        const { autoOpener: freshOpener } = await import(
+            '../src/core/autoOpener.ts'
+        );
+
+        mountDock();
+        const firstClicks = mountChest('宝箱 2');
+        freshOpener.tick();
+        expect(firstClicks()).toBe(1);
+
+        // 领完按钮被站点摘掉
+        [...document.querySelectorAll('button')]
+            .find((button) =>
+                (button.textContent ?? '').trim().startsWith('宝箱'),
+            )
+            ?.remove();
+        freshOpener.tick();
+
+        // 新一批出现, 数量与上一批相同也能再点
+        const secondClicks = mountChest('宝箱 2');
+        freshOpener.tick();
+
+        expect(secondClicks()).toBe(1);
+    });
+
+    it('领取中按钮变灰不会把同一批当成新的一批', async () => {
+        vi.resetModules();
+        const { autoOpener: freshOpener } = await import(
+            '../src/core/autoOpener.ts'
+        );
+
+        mountDock();
+        const clicks = mountChest('宝箱 5');
+        const button =
+            [...document.querySelectorAll('button')].find((item) =>
+                (item.textContent ?? '').trim().startsWith('宝箱'),
+            ) ?? null;
+        if (!button) throw new Error('宝箱按钮未挂载');
+
+        freshOpener.tick();
+        expect(clicks()).toBe(1);
+
+        // 领取中按钮短暂禁用, 数量还没归零
+        button.setAttribute('disabled', '');
+        vi.advanceTimersByTime(500);
+        freshOpener.tick();
+        expect(clicks()).toBe(1);
+
+        // 恢复可点、数量也没变: 仍是同一批, 不再点
+        button.removeAttribute('disabled');
+        vi.advanceTimersByTime(500);
+        freshOpener.tick();
+        expect(clicks()).toBe(1);
+    });
+
+    it('没有数字的宝箱也只点一次', async () => {
+        vi.resetModules();
+        const { autoOpener: freshOpener } = await import(
+            '../src/core/autoOpener.ts'
+        );
+
+        mountDock();
+        const clicks = mountChest('宝箱');
+
+        freshOpener.tick();
+        vi.advanceTimersByTime(5000);
+        freshOpener.tick();
+
+        expect(clicks()).toBe(1);
+    });
+
+    it('忙碌期间按钮消失也算这一批结束', async () => {
+        vi.resetModules();
+        const { autoOpener: freshOpener } = await import(
+            '../src/core/autoOpener.ts'
+        );
+
+        mountDock();
+        const firstClicks = mountChest('宝箱 3');
+        freshOpener.tick();
+        expect(firstClicks()).toBe(1);
+
+        // 领取后按钮消失, 这一轮恰好被开包动画挡在前面提前 return
+        [...document.querySelectorAll('button')]
+            .find((button) =>
+                (button.textContent ?? '').trim().startsWith('宝箱'),
+            )
+            ?.remove();
+        mount(stageHtml({ opening: true }));
+        freshOpener.tick();
+
+        // 动画结束、新一批出现, 数量与上一批相同也能再点
+        document.querySelector('[data-opening]')?.remove();
+        const secondClicks = mountChest('宝箱 3');
+        freshOpener.tick();
+
+        expect(secondClicks()).toBe(1);
     });
 });
 
@@ -665,12 +763,12 @@ describe('卡包品种轮换', () => {
         autoOpener.tick();
 
         // 站点切品种后会把选中态挪过去, 舞台换成新品种的开包按钮
-        const selected = findSelectedPackOption();
-        if (!selected) throw new Error('货位未挂载');
         for (const option of listPackOptions()) {
             option.setAttribute('aria-pressed', 'false');
         }
-        selected.setAttribute('aria-pressed', 'true');
+        document
+            .querySelector('[data-pack-key="super:1"]')
+            ?.setAttribute('aria-pressed', 'true');
         mount(stageHtml({ name: '超级包' }));
         const open = document.querySelector<HTMLElement>(
             '[aria-label^="打开"]',
@@ -798,6 +896,222 @@ describe('卡包品种轮换', () => {
         autoOpener.tick();
 
         expect(clicks()).toBe(1);
+    });
+});
+
+describe('开包前抢占优先级更高的品种', () => {
+    /** 挂一条卡包轨, 返回货位键到点击计数的映射 */
+    const mountRail = (
+        options: Parameters<typeof packOptionHtml>[0][],
+    ): Map<string, () => number> => {
+        mount(packRailHtml(options.map(packOptionHtml).join('')));
+        const counters = new Map<string, () => number>();
+        for (const option of listPackOptions()) {
+            counters.set(
+                option.dataset.packKey ?? '',
+                countClicks(option),
+            );
+        }
+        return counters;
+    };
+
+    /** 挂一个可点的开包按钮, 返回它的点击计数 */
+    const mountOpenButton = (name: string): (() => number) => {
+        mount(stageHtml({ name }));
+        const button = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
+        if (!button) throw new Error('开包按钮未挂载');
+        return countClicks(button);
+    };
+
+    /** 把选中态挪到指定货位, 模拟站点响应了切换 */
+    const selectPack = (key: string): void => {
+        for (const option of listPackOptions()) {
+            option.setAttribute('aria-pressed', 'false');
+        }
+        document
+            .querySelector(`[data-pack-key="${key}"]`)
+            ?.setAttribute('aria-pressed', 'true');
+    };
+
+    it('当前是基础包、黄金真实主播包有货时先切黄金', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 3, selected: true },
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+            },
+        ]);
+        const openClicks = mountOpenButton('基础包');
+
+        autoOpener.tick();
+
+        expect(counters.get('goldReal:1')?.()).toBe(1);
+        expect(counters.get('basic:1')?.()).toBe(0);
+        expect(openClicks()).toBe(0);
+    });
+
+    it('切到黄金后下一帧就开黄金包', () => {
+        mountDock();
+        mountRail([
+            { key: 'basic:1', stock: 3, selected: true },
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+            },
+        ]);
+        const openClicks = mountOpenButton('基础包');
+
+        autoOpener.tick();
+        expect(openClicks()).toBe(0);
+
+        // 站点把选中态挪到黄金, 舞台换成黄金真包的开包按钮
+        selectPack('goldReal:1');
+        document.querySelector('[data-opening]')?.remove();
+        const goldOpenClicks = mountOpenButton('黄金真实主播包');
+
+        autoOpener.tick();
+
+        expect(goldOpenClicks()).toBe(1);
+    });
+
+    it('当前是普通包、稀有包有货时先切稀有', () => {
+        mountDock();
+        const counters = mountRail([
+            {
+                key: 'normal:1',
+                name: '歌势包',
+                stock: 3,
+                selected: true,
+            },
+            { key: 'rare:1', name: '稀有幽灵包', stock: 2 },
+        ]);
+        const openClicks = mountOpenButton('歌势包');
+
+        autoOpener.tick();
+
+        expect(counters.get('rare:1')?.()).toBe(1);
+        expect(openClicks()).toBe(0);
+    });
+
+    it('当前已是最高档时直接开包, 不改选真实主播包', () => {
+        mountDock();
+        const counters = mountRail([
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+                selected: true,
+            },
+            { key: 'real:1', name: '真实主播包', stock: 2 },
+        ]);
+        const openClicks = mountOpenButton('黄金真实主播包');
+
+        autoOpener.tick();
+
+        expect(openClicks()).toBe(1);
+        expect(counters.get('real:1')?.()).toBe(0);
+    });
+
+    it('同档两个普通包之间不横跳', () => {
+        mountDock();
+        const counters = mountRail([
+            {
+                key: 'normal:1',
+                name: '歌势包',
+                stock: 3,
+                selected: true,
+            },
+            { key: 'normal:2', name: '杂谈势包', stock: 2 },
+        ]);
+        const openClicks = mountOpenButton('歌势包');
+
+        autoOpener.tick();
+
+        expect(openClicks()).toBe(1);
+        expect(counters.get('normal:2')?.()).toBe(0);
+    });
+
+    it('当前档位更高时不会切到更低的品种', () => {
+        mountDock();
+        const counters = mountRail([
+            {
+                key: 'rare:1',
+                name: '稀有幽灵包',
+                stock: 2,
+                selected: true,
+            },
+            { key: 'normal:1', name: '歌势包', stock: 3 },
+        ]);
+        const openClicks = mountOpenButton('稀有幽灵包');
+
+        autoOpener.tick();
+
+        expect(openClicks()).toBe(1);
+        expect(counters.get('normal:1')?.()).toBe(0);
+    });
+
+    it('选中品种拆完时按优先级换下一个', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+            },
+            { key: 'normal:1', name: '歌势包', stock: 3 },
+        ]);
+
+        autoOpener.tick();
+
+        expect(counters.get('goldReal:1')?.()).toBe(1);
+        expect(counters.get('normal:1')?.()).toBe(0);
+    });
+
+    it('开包动画播放期间不抢占品种', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 3, selected: true },
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+            },
+        ]);
+        mount(stageHtml({ name: '基础包', opening: true }));
+
+        autoOpener.tick();
+
+        expect(counters.get('goldReal:1')?.()).toBe(0);
+        expect(counters.get('basic:1')?.()).toBe(0);
+    });
+
+    it('站点没响应切换时, 下一帧放行当前包', () => {
+        mountDock();
+        mountRail([
+            { key: 'basic:1', stock: 3, selected: true },
+            {
+                key: 'goldReal:1',
+                name: '黄金真实主播包',
+                stock: 2,
+            },
+        ]);
+        const openClicks = mountOpenButton('基础包');
+
+        // 第一帧先切黄金, 不点开包
+        autoOpener.tick();
+        expect(openClicks()).toBe(0);
+
+        // 站点没把选中态挪过去, 开包按钮仍是当前基础包
+        vi.advanceTimersByTime(100);
+        autoOpener.tick();
+
+        expect(openClicks()).toBe(1);
     });
 });
 

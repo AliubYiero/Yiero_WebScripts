@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           LAPLACE 100BV 自动开卡包
 // @description    自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停
-// @version        0.2.2
+// @version        0.2.3
 // @author         Yiero
 // @match          https://laplace.live/100bv*
 // @run-at         document-idle
@@ -459,18 +459,22 @@
   const findSpecialClaimButton = (exclude) => listSpecialClaimButtons().find(
     (button) => !exclude?.has(button)
   ) ?? null;
-  const findChestButton = () => {
+  const readChestButton = () => {
     for (const button of document.querySelectorAll(
       "button"
     )) {
-      if (!canClick(button)) continue;
       const text = (button.textContent || "").trim();
       if (!text.startsWith(CHEST_LABEL)) continue;
-      const count = readCount(text);
-      if (count !== null && count <= 0) continue;
-      return { button, count: count ?? 0 };
+      return { button, count: readCount(text) };
     }
     return null;
+  };
+  const findChestButton = () => {
+    const chest = readChestButton();
+    if (chest === null) return null;
+    if (!canClick(chest.button)) return null;
+    if (chest.count !== null && chest.count <= 0) return null;
+    return { button: chest.button, count: chest.count ?? 0 };
   };
   const findGoMarketButton = () => findButtonByText(GO_MARKET_LABEL);
   const findOpenButton = () => {
@@ -505,29 +509,45 @@
   const findSelectedPackOption = () => document.querySelector(
     'button[data-pack-key][aria-pressed="true"]'
   );
+  const readPackLabel = (option) => `${option.getAttribute("aria-label") ?? ""} ${option.textContent ?? ""}`;
   const readPackStock = (option) => {
-    const sources = [
-      option.getAttribute("aria-label") ?? "",
-      option.textContent ?? ""
-    ];
-    for (const text of sources) {
-      const stock = /×\s*(\d+)/.exec(text);
-      if (stock) return parseCount(stock[1]);
-    }
-    return 0;
+    const stock = /×\s*(\d+)/.exec(readPackLabel(option));
+    return stock ? parseCount(stock[1]) : 0;
   };
   const isPackExhausted = (option) => readPackStock(option) <= 0;
-  const findAvailablePackOption = (exclude) => listPackOptions().find(
+  const PACK_TIER = {
+    golden: 0,
+    real: 1,
+    rare: 2,
+    normal: 3,
+    basic: 4
+  };
+  const PACK_PRIORITY = [
+    { mark: "\u9EC4\u91D1\u771F\u5B9E\u4E3B\u64AD\u5305", tier: PACK_TIER.golden },
+    { mark: "\u771F\u5B9E\u4E3B\u64AD\u5305", tier: PACK_TIER.real }
+  ];
+  const RARE_PACK_MARK = "\u7A00\u6709";
+  const BASIC_PACK_MARK = "\u57FA\u7840\u5305";
+  const readPackPriority = (option) => {
+    const label = readPackLabel(option).replace(/\s+/g, "");
+    const matched = PACK_PRIORITY.find(
+      ({ mark }) => label.includes(mark)
+    );
+    if (matched !== void 0) return matched.tier;
+    if (label.includes(RARE_PACK_MARK)) return PACK_TIER.rare;
+    if (label.includes(BASIC_PACK_MARK)) return PACK_TIER.basic;
+    return PACK_TIER.normal;
+  };
+  const listAvailablePackOptions = (exclude) => listPackOptions().filter(
     (option) => !exclude?.has(option) && !isPackExhausted(option) && canClick(option)
-  ) ?? null;
+  ).sort((a, b) => readPackPriority(a) - readPackPriority(b));
+  const findAvailablePackOption = (exclude) => listAvailablePackOptions(exclude)[0] ?? null;
   const SAFE_COOLDOWN = 500;
   const CLAIM_GAP = 200;
   const NAV_COOLDOWN = 1500;
   const MARKET_EMPTY_GRACE = 1e3;
   const MARKET_JUMP_GAP = 3e4;
   const CHEST_COOLDOWN = 1e3;
-  const CHEST_MAX_TRIES = 6;
-  const CHEST_MUTE_MS = 3e4;
   const UI_INTERVAL = 500;
   const CLAIM_ALL_MAX_ROUNDS = 100;
   const ANCHOR_HEALTH_INTERVAL = 5e3;
@@ -736,9 +756,8 @@
       this.timer = null;
       this.lastClaimAt = Number.NEGATIVE_INFINITY;
       this.emptySince = null;
-      this.chestTries = 0;
-      this.chestLastCount = -1;
-      this.chestMutedUntil = 0;
+      this.chestLastOpenedCount = -1;
+      this.preemptedFrom = null;
       this.lastBadge = 0;
       this.lastBadgeJumpAt = Number.NEGATIVE_INFINITY;
     }
@@ -774,6 +793,7 @@
     tick() {
       try {
         const now = performance.now();
+        this.observeChest();
         if (this.doWork(now)) {
           this.emptySince = null;
           return;
@@ -788,6 +808,19 @@
       return claimAll();
     }
     /**
+     * 观察宝箱按钮, 同步「这一批领完没有」
+     *
+     * 不能只在 doWork 末尾看: 开包动画与市场分支会提前 return, 期间
+     * 按钮消失就观察不到, 新一批数量与上一批相同时会漏点。数量归零
+     * 或按钮整个消失都算这一批结束; 领取中的短暂 disabled 不算。
+     */
+    observeChest() {
+      const chest = readChestButton();
+      if (chest === null || chest.count === 0) {
+        this.chestLastOpenedCount = -1;
+      }
+    }
+    /**
      * 有活就干一件
      *
      * @returns 本帧是否有任务, false 表示完全空闲, 交给驻留逻辑
@@ -795,8 +828,12 @@
     doWork(now) {
       if (hitTarget(findContinueGameButton(), 0)) return true;
       if (isOpeningPack()) return true;
+      const openButton = findOpenButton();
+      if (openButton !== null && !this.isOnMarket() && this.switchToBetterPack()) {
+        return true;
+      }
       if (hitTarget(
-        findOpenButton(),
+        openButton,
         SAFE_COOLDOWN,
         () => runtimeState.addPack()
       )) {
@@ -838,25 +875,12 @@
         return true;
       }
       const chest = findChest();
-      if (chest && now >= this.chestMutedUntil) {
-        if (chest.count !== this.chestLastCount) {
-          this.chestLastCount = chest.count;
-          this.chestTries = 0;
-        }
-        if (hit(chest.button, CHEST_COOLDOWN)) {
-          runtimeState.addChest();
-          this.chestTries++;
-          if (this.chestTries >= CHEST_MAX_TRIES) {
-            this.chestMutedUntil = now + CHEST_MUTE_MS;
-            this.chestTries = 0;
-            logger.warn(
-              "\u5B9D\u7BB1\u8FDE\u70B9\u65E0\u6548, \u9759\u97F3 30 \u79D2 (\u53EF\u5C1D\u8BD5\u6253\u5F00\u300C\u6307\u9488\u4E8B\u4EF6\u70B9\u51FB\u300D)"
-            );
-          }
-        }
-        return true;
+      if (chest === null) return false;
+      if (chest.count !== this.chestLastOpenedCount && hit(chest.button, CHEST_COOLDOWN)) {
+        this.chestLastOpenedCount = chest.count;
+        runtimeState.addChest();
       }
-      return false;
+      return true;
     }
     /**
      * 空闲时决定停在哪一页
@@ -884,6 +908,16 @@
       this.switchTab(DOCK_LABEL.home);
     }
     /**
+     * 除当前选中外, 优先级最高的有货品种
+     *
+     * @param selected 当前选中的货位, 会被排除
+     */
+    findBestOtherPack(selected) {
+      return findAvailablePackOption(
+        selected ? /* @__PURE__ */ new Set([selected]) : void 0
+      );
+    }
+    /**
      * 当前品种拆完后换到轨上下一个还有货的品种
      *
      * 只认「选中品种的持有量为 0」这一种情况: 持有量还有剩却点不到
@@ -897,15 +931,41 @@
      */
     switchExhaustedPack() {
       const selected = findSelectedPackOption();
-      if (selected !== null) {
-        if (!isPackExhausted(selected)) return false;
-        const next = findAvailablePackOption(/* @__PURE__ */ new Set([selected]));
-        if (next === null) return false;
-        return hitTarget(next, NAV_COOLDOWN);
+      if (selected !== null && !isPackExhausted(selected)) {
+        return false;
       }
-      const fallback = findAvailablePackOption();
-      if (fallback === null) return false;
-      return hitTarget(fallback, NAV_COOLDOWN);
+      const next = this.findBestOtherPack(selected);
+      if (next === null) return false;
+      return hitTarget(next, NAV_COOLDOWN);
+    }
+    /**
+     * 开包前抢占更高优先级的品种
+     *
+     * 只在开包按钮就绪时调用, 因此不会打断翻牌动画。当前品种还有货
+     * 但档位更低时也切走, 保证黄金真实主播包 / 真实主播包先开, 其次
+     * 是带「稀有」的品种, 基础包最后。
+     *
+     * 同档或更高档一律不动, 避免两个普通品种来回横跳; 当前品种拆完
+     * 的情况仍交给 `switchExhaustedPack`。
+     *
+     * 同一次选中只抢一次: 站点没响应切换时, 下一帧就放行当前品种,
+     * 不让开包按钮一直就绪却永远轮不到开包。
+     *
+     * @returns 本帧是否选中了更高优先级的候选 (冷却挡下的点击也算)
+     */
+    switchToBetterPack() {
+      const selected = findSelectedPackOption();
+      if (selected === null) return false;
+      if (selected === this.preemptedFrom) return false;
+      this.preemptedFrom = null;
+      const target = this.findBestOtherPack(selected);
+      if (target === null) return false;
+      if (readPackPriority(target) >= readPackPriority(selected)) {
+        return false;
+      }
+      if (!hitTarget(target, NAV_COOLDOWN)) return false;
+      this.preemptedFrom = selected;
+      return true;
     }
     /**
      * 当前是否停在市场页

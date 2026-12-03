@@ -6,6 +6,7 @@ import {
     findOpenButton,
     findSelectedPackOption,
     isOpeningPack,
+    listAvailablePackOptions,
     listPackOptions,
     readPackStock,
 } from '../src/const/selector.ts';
@@ -234,6 +235,88 @@ describe('readPackStock', () => {
         button.setAttribute('data-pack-key', 'basic:1');
 
         expect(readPackStock(button)).toBe(0);
+    });
+});
+
+describe('卡包品种优先级', () => {
+    /** 挂一条卡包轨, 返回按优先级排好的货位键 */
+    const mountAndSort = (
+        options: Parameters<typeof packOptionHtml>[0][],
+    ): string[] => {
+        mount(packRailHtml(options.map(packOptionHtml).join('')));
+        return listAvailablePackOptions().map(
+            (option) => option.dataset.packKey ?? '',
+        );
+    };
+
+    it('黄金真实主播包排最前, 基础包排最后', () => {
+        expect(
+            mountAndSort([
+                { key: 'basic:1', stock: 2 },
+                { key: 'normal:1', name: '歌势包', stock: 2 },
+                {
+                    key: 'goldReal:1',
+                    name: '黄金真实主播包',
+                    stock: 2,
+                },
+            ]),
+        ).toEqual(['goldReal:1', 'normal:1', 'basic:1']);
+    });
+
+    it('真实主播包排在黄金之后、稀有之前', () => {
+        expect(
+            mountAndSort([
+                { key: 'normal:1', name: '歌势包', stock: 2 },
+                { key: 'rare:1', name: '稀有幽灵包', stock: 2 },
+                { key: 'real:1', name: '真实主播包', stock: 2 },
+                {
+                    key: 'goldReal:1',
+                    name: '黄金真实主播包',
+                    stock: 2,
+                },
+            ]),
+        ).toEqual(['goldReal:1', 'real:1', 'rare:1', 'normal:1']);
+    });
+
+    it('超稀有与稀有同档, 档内保持页面顺序', () => {
+        expect(
+            mountAndSort([
+                { key: 'superRare:1', name: '超稀有包', stock: 2 },
+                { key: 'rare:1', name: '稀有幽灵包', stock: 2 },
+                { key: 'basic:1', stock: 2 },
+            ]),
+        ).toEqual(['superRare:1', 'rare:1', 'basic:1']);
+    });
+
+    it('拆完的货位与 exclude 的货位不参与排序', () => {
+        mount(
+            packRailHtml(
+                [
+                    packOptionHtml({
+                        key: 'goldReal:1',
+                        name: '黄金真实主播包',
+                        stock: 0,
+                    }),
+                    packOptionHtml({
+                        key: 'rare:1',
+                        name: '稀有幽灵包',
+                        stock: 2,
+                    }),
+                    packOptionHtml({ key: 'basic:1', stock: 2 }),
+                ].join(''),
+            ),
+        );
+        const excluded = listPackOptions().find(
+            (option) => option.dataset.packKey === 'rare:1',
+        );
+
+        const sorted = listAvailablePackOptions(
+            new Set(excluded ? [excluded] : []),
+        );
+
+        expect(
+            sorted.map((option) => option.dataset.packKey),
+        ).toEqual(['basic:1']);
     });
 });
 

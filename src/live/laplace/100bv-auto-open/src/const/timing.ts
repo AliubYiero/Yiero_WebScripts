@@ -32,12 +32,6 @@ export const MARKET_JUMP_GAP = 30_000;
 /** 宝箱按钮两次点击之间的冷却 (ms) */
 export const CHEST_COOLDOWN = 1000;
 
-/** 宝箱连续点击多少次没有变化后静音 */
-export const CHEST_MAX_TRIES = 6;
-
-/** 宝箱静音时长 (ms) */
-export const CHEST_MUTE_MS = 30_000;
-
 /** 状态 UI 的刷新间隔 (ms) */
 export const UI_INTERVAL = 500;
 
