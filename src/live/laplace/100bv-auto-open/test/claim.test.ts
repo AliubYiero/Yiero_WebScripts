@@ -13,40 +13,23 @@ import {
     firstClaimable,
 } from '../src/market/claim.ts';
 import { runtimeState } from '../src/store/runtimeState.ts';
+import {
+    countdownClaimHtml,
+    homeGiftSectionHtml,
+    lockedClaimHtml,
+    mountHtml,
+    mountMarket,
+    offerCardHtml,
+    specialClaimHtml,
+} from './fixtures/marketDom.ts';
 
-/** 造一张商品卡片 (article.Tnmroa_offer) */
-const createOffer = (taken: boolean): HTMLButtonElement => {
-    const article = document.createElement('article');
-    article.className = 'Tnmroa_offer';
-    article.dataset.taken = String(taken);
-
-    const button = document.createElement('button');
-    button.textContent = '领取';
-    if (taken) button.disabled = true;
-    article.appendChild(button);
-
-    document.body.appendChild(article);
-    return button;
-};
-
-/** 造一个带礼物图标的特殊领取按钮 */
-const createSpecialButton = (
-    label = '领取五个基础包',
-): HTMLButtonElement => {
-    const button = document.createElement('button');
-    const icon = document.createElementNS(
-        'http://www.w3.org/2000/svg',
-        'svg',
-    );
-    icon.setAttribute('class', 'tabler-icon-gift');
-    button.appendChild(icon);
-
-    const text = document.createElement('span');
-    text.textContent = label;
-    button.appendChild(text);
-
-    document.body.appendChild(button);
-    return button;
+/** 取新挂上去的最后一个按钮 */
+const lastButton = (label: string): HTMLButtonElement => {
+    const buttons = document.querySelectorAll('button');
+    for (const button of Array.from(buttons).reverse()) {
+        if ((button.textContent || '').includes(label)) return button;
+    }
+    throw new Error(`找不到按钮: ${label}`);
 };
 
 beforeEach(() => {
@@ -67,21 +50,45 @@ describe('firstClaimable', () => {
     });
 
     it('跳过已领取的卡片, 返回第一张可领取的', () => {
-        createOffer(true);
-        const claimable = createOffer(false);
+        mountMarket(
+            offerCardHtml({ taken: true }) +
+                offerCardHtml({ taken: false }),
+        );
+        const claimable = lastButton('领取');
 
         expect(firstClaimable()).toBe(claimable);
     });
 
     it('跳过 exclude 里的按钮', () => {
-        const first = createOffer(false);
-        const second = createOffer(false);
+        mountMarket(
+            offerCardHtml({ taken: false }) +
+                offerCardHtml({ taken: false }),
+        );
+        const [first, second] = Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+                'article button',
+            ),
+        );
 
         expect(firstClaimable(new Set([first]))).toBe(second);
     });
 
     it('所有卡片都已领取时返回 null', () => {
-        createOffer(true);
+        mountMarket(offerCardHtml({ taken: true }));
+
+        expect(firstClaimable()).toBeNull();
+    });
+
+    it('卡片按钮被禁用时不算可领取', () => {
+        mountMarket(offerCardHtml({ taken: false }));
+        const button = lastButton('领取');
+        button.disabled = true;
+
+        expect(firstClaimable()).toBeNull();
+    });
+
+    it('没有市场 section 时不认卡片', () => {
+        mountHtml(offerCardHtml({ taken: false }));
 
         expect(firstClaimable()).toBeNull();
     });
@@ -93,38 +100,77 @@ describe('findSpecialClaim', () => {
     });
 
     it('找到带礼物图标的特殊领取按钮', () => {
-        const special = createSpecialButton();
+        mountMarket(specialClaimHtml());
+        const special = lastButton('领取五个基础包');
 
         expect(findSpecialClaim()).toBe(special);
     });
 
     it('跳过商品卡片里的礼物图标按钮', () => {
-        const article = document.createElement('article');
-        article.className = 'Tnmroa_offer';
-        article.dataset.taken = 'false';
-        const inOffer = document.createElement('button');
-        const icon = document.createElementNS(
-            'http://www.w3.org/2000/svg',
-            'svg',
+        mountMarket(
+            '<article data-taken="false" data-shelf="normal">' +
+                specialClaimHtml('领取五个基础包') +
+                '</article>',
         );
-        icon.setAttribute('class', 'tabler-icon-gift');
-        inOffer.appendChild(icon);
-        article.appendChild(inOffer);
-        document.body.appendChild(article);
 
         expect(findSpecialClaim()).toBeNull();
     });
 
     it('跳过被禁用的特殊按钮 (等级未解锁)', () => {
-        const special = createSpecialButton('等级 3 解锁');
-        special.disabled = true;
+        mountMarket(specialClaimHtml() + lockedClaimHtml());
+
+        expect(
+            (findSpecialClaim()?.textContent || '').includes(
+                '领取五个基础包',
+            ),
+        ).toBe(true);
+    });
+
+    it('只有未解锁的按钮时返回 null', () => {
+        mountMarket(lockedClaimHtml());
+
+        expect(findSpecialClaim()).toBeNull();
+    });
+
+    it('倒计时中的按钮不被选中', () => {
+        mountMarket(specialClaimHtml() + countdownClaimHtml());
+
+        const button = findSpecialClaim();
+
+        expect(button).not.toBeNull();
+        expect(button?.textContent).not.toContain('后可再领');
+        expect(button?.disabled).toBe(false);
+    });
+
+    it('只有倒计时按钮时返回 null', () => {
+        mountMarket(countdownClaimHtml());
+
+        expect(findSpecialClaim()).toBeNull();
+    });
+
+    it('跳过主页「我的卡包」里的兑换礼物码', () => {
+        mountHtml(homeGiftSectionHtml());
+        mountMarket(specialClaimHtml());
+        const special = lastButton('领取五个基础包');
+
+        expect(findSpecialClaim()).toBe(special);
+        expect(findSpecialClaim()?.textContent).not.toContain(
+            '兑换礼物码',
+        );
+    });
+
+    it('只有主页的兑换礼物码时返回 null', () => {
+        mountHtml(homeGiftSectionHtml());
 
         expect(findSpecialClaim()).toBeNull();
     });
 
     it('跳过 exclude 里的按钮', () => {
-        const first = createSpecialButton();
-        const second = createSpecialButton('黄金真实主播包');
+        mountMarket(
+            specialClaimHtml() + specialClaimHtml('黄金真实主播包'),
+        );
+        const first = lastButton('领取五个基础包');
+        const second = lastButton('黄金真实主播包');
 
         expect(findSpecialClaim(new Set([first]))).toBe(second);
     });
@@ -136,16 +182,30 @@ describe('countClaimable', () => {
     });
 
     it('合并统计商品卡片与特殊按钮', () => {
-        createOffer(false);
-        createOffer(false);
-        createSpecialButton();
+        mountMarket(
+            offerCardHtml({ taken: false }) +
+                offerCardHtml({ taken: false }) +
+                specialClaimHtml(),
+        );
 
         expect(countClaimable()).toBe(3);
     });
 
     it('已领取的卡片不计入', () => {
-        createOffer(true);
-        createOffer(false);
+        mountMarket(
+            offerCardHtml({ taken: true }) +
+                offerCardHtml({ taken: false }),
+        );
+
+        expect(countClaimable()).toBe(1);
+    });
+
+    it('倒计时与未解锁的按钮不计入', () => {
+        mountMarket(
+            countdownClaimHtml() +
+                lockedClaimHtml() +
+                specialClaimHtml(),
+        );
 
         expect(countClaimable()).toBe(1);
     });
@@ -153,12 +213,17 @@ describe('countClaimable', () => {
 
 describe('claimAll', () => {
     it('依次点完所有可领取项并累计计数', async () => {
-        const first = createOffer(false);
-        const second = createOffer(false);
-        const special = createSpecialButton();
+        mountMarket(
+            offerCardHtml({ taken: false }) +
+                offerCardHtml({ taken: false }) +
+                specialClaimHtml(),
+        );
+        const buttons = [
+            ...document.querySelectorAll<HTMLButtonElement>('button'),
+        ].filter((button) => !button.disabled);
 
         const clicked: Element[] = [];
-        for (const button of [first, second, special]) {
+        for (const button of buttons) {
             button.addEventListener('click', () =>
                 clicked.push(button),
             );
@@ -169,7 +234,7 @@ describe('claimAll', () => {
         await vi.advanceTimersByTimeAsync(1000);
         await task;
 
-        expect(clicked).toEqual([first, second, special]);
+        expect(clicked).toEqual(buttons);
         expect(runtimeState.snapshot.claimed).toBe(before + 3);
     });
 
@@ -183,9 +248,9 @@ describe('claimAll', () => {
     });
 
     it('正在领取时重复调用不会重入', async () => {
-        const button = createOffer(false);
+        mountMarket(offerCardHtml({ taken: false }));
         let clicked = 0;
-        button.addEventListener('click', () => {
+        lastButton('领取').addEventListener('click', () => {
             clicked++;
         });
 
@@ -198,7 +263,7 @@ describe('claimAll', () => {
     });
 
     it('结束后重置领取状态', async () => {
-        createOffer(false);
+        mountMarket(offerCardHtml({ taken: false }));
 
         const task = claimAll();
         expect(runtimeState.isClaiming).toBe(true);
@@ -206,5 +271,20 @@ describe('claimAll', () => {
         await task;
 
         expect(runtimeState.isClaiming).toBe(false);
+    });
+
+    it('倒计时中的按钮不会被点击', async () => {
+        mountMarket(countdownClaimHtml());
+        const button = lastButton('后可再领');
+        let clicked = 0;
+        button.addEventListener('click', () => {
+            clicked++;
+        });
+
+        const task = claimAll();
+        await vi.advanceTimersByTimeAsync(1000);
+        await task;
+
+        expect(clicked).toBe(0);
     });
 });

@@ -1,4 +1,4 @@
-import { SEL } from '../const/selector.ts';
+import { findMarketSection } from '../const/selector.ts';
 import { UI_INTERVAL } from '../const/timing.ts';
 import { autoOpener } from '../core/autoOpener.ts';
 import { countClaimable } from '../market/claim.ts';
@@ -37,9 +37,7 @@ const ensureClaimButton = (section: Element): HTMLButtonElement => {
  * 只在市场页存在商品卡片时注入; 按钮文案带当前可领取数量。
  */
 export const maintainClaimButton = (): void => {
-    const section = document
-        .querySelector(SEL.offer)
-        ?.closest('section');
+    const section = findMarketSection();
 
     if (!section) {
         claimBtn = null;

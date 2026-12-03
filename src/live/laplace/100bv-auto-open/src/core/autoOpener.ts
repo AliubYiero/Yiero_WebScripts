@@ -1,5 +1,9 @@
 import { findChest } from '../chest/chest.ts';
-import { DOCK_LABEL, SEL } from '../const/selector.ts';
+import {
+    DOCK_LABEL,
+    findGoMarketButton,
+    SEL,
+} from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
     CHEST_MAX_TRIES,
@@ -7,6 +11,7 @@ import {
     CLAIM_GAP,
     MARKET_EMPTY_GRACE,
     MARKET_JUMP_GAP,
+    NAV_COOLDOWN,
     SAFE_COOLDOWN,
 } from '../const/timing.ts';
 import {
@@ -178,6 +183,18 @@ class AutoOpener {
         ) {
             // 真的跳过去了才算处理过, 被导航冷却挡下的话下一帧重试
             this.lastBadge = badge;
+            this.lastBadgeJumpAt = now;
+            return true;
+        }
+
+        // 主页空状态下「去市场领包」同样意味着该去市场了。它和角标
+        // 是同一种信号, 所以共用同一个跳转节流, 不各算各的。
+        const goMarket = findGoMarketButton();
+        if (
+            goMarket &&
+            now - this.lastBadgeJumpAt >= MARKET_JUMP_GAP &&
+            hit(goMarket, NAV_COOLDOWN)
+        ) {
             this.lastBadgeJumpAt = now;
             return true;
         }

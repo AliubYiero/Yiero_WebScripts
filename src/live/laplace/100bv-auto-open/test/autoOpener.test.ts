@@ -8,11 +8,21 @@ import {
 } from 'vitest';
 import {
     CHEST_MAX_TRIES,
+    CLAIM_GAP,
     MARKET_EMPTY_GRACE,
     MARKET_JUMP_GAP,
 } from '../src/const/timing.ts';
 import { autoOpener } from '../src/core/autoOpener.ts';
 import { runtimeState } from '../src/store/runtimeState.ts';
+import {
+    chestButtonHtml,
+    countdownClaimHtml,
+    goMarketButtonHtml,
+    homeGiftSectionHtml,
+    mountMarket,
+    offerCardHtml,
+    specialClaimHtml,
+} from './fixtures/marketDom.ts';
 
 /** 把一段 HTML 挂到页面上 */
 const mount = (html: string): void => {
@@ -113,6 +123,16 @@ const setActiveTab = (label: string): void => {
     getTab(label).setAttribute('aria-current', 'page');
 };
 
+/**
+ * 假时钟的起点偏移
+ *
+ * 单例里的「上次领取时间」「上次跳市场时间」这类跨帧状态会留到下一个
+ * 用例, 而 `useFakeTimers` 每次都把时钟拨回当前真实时间, 于是新用例
+ * 一开始就落进上一个用例的冷却窗口。让每个用例的起点都比上一个晚
+ * 十分钟, 等于把每个用例当成一次独立访问。
+ */
+let clockOffset = 0;
+
 beforeEach(() => {
     vi.useFakeTimers({
         toFake: [
@@ -124,6 +144,9 @@ beforeEach(() => {
             'performance',
         ],
     });
+
+    clockOffset += 10 * 60 * 1000;
+    vi.advanceTimersByTime(clockOffset);
 });
 
 afterEach(() => {
@@ -240,10 +263,7 @@ describe('tick 的优先级', () => {
 describe('市场页领取', () => {
     it('在市场页点第一张可领取卡片', () => {
         mountDock('市场');
-        mount(
-            '<article class="Tnmroa_offer" data-taken="false">' +
-                '<button>领取</button></article>',
-        );
+        mountMarket(offerCardHtml({ taken: false }));
         const button = document.querySelector('article button');
         if (!button) throw new Error('按钮未挂载');
         const clicks = countClicks(button);
@@ -255,11 +275,68 @@ describe('市场页领取', () => {
         expect(runtimeState.snapshot.claimed).toBe(before + 1);
     });
 
+    it('没有商品卡时点市场里的特殊领取按钮', () => {
+        mountDock('市场');
+        const section = mountMarket(specialClaimHtml());
+        const button = section
+            .querySelector('svg.tabler-icon-gift')
+            ?.closest('button');
+        if (!button) throw new Error('按钮未挂载');
+        const clicks = countClicks(button);
+        const before = runtimeState.snapshot.claimed;
+
+        vi.advanceTimersByTime(CLAIM_GAP);
+        autoOpener.tick();
+
+        expect(clicks()).toBe(1);
+        expect(runtimeState.snapshot.claimed).toBe(before + 1);
+    });
+
+    it('同时存在主页兑换礼物码与市场特殊领取时, 只点市场那个', () => {
+        mountDock('市场');
+        mount(homeGiftSectionHtml());
+        const section = mountMarket(specialClaimHtml());
+        const gift = document
+            .querySelector('section svg.tabler-icon-gift')
+            ?.closest<HTMLButtonElement>('button');
+        if (!gift) throw new Error('兑换礼物码未挂载');
+        const marketClaim = section
+            .querySelector('svg.tabler-icon-gift')
+            ?.closest<HTMLButtonElement>('button');
+        if (!marketClaim) throw new Error('特殊领取未挂载');
+
+        const giftClicks = countClicks(gift);
+        const marketClicks = countClicks(marketClaim);
+
+        vi.advanceTimersByTime(CLAIM_GAP);
+        autoOpener.tick();
+
+        expect(marketClicks()).toBe(1);
+        expect(giftClicks()).toBe(0);
+    });
+
+    it('倒计时中的特殊领取按钮不会被点击', () => {
+        mountDock('市场');
+        const section = mountMarket(countdownClaimHtml());
+        const button = section.querySelector('button');
+        if (!button) throw new Error('按钮未挂载');
+        const clicks = countClicks(button);
+        const homeClicks = countClicks(getTab('主页'));
+
+        autoOpener.tick();
+
+        expect(clicks()).toBe(0);
+
+        vi.advanceTimersByTime(MARKET_EMPTY_GRACE);
+        autoOpener.tick();
+
+        // 没货可领, 宽限过后回主页
+        expect(homeClicks()).toBe(1);
+    });
+
     it('市场页没有可领取项时不点卡片, 等宽限后回主页', () => {
         mountDock('市场');
-        mount(
-            '<article class="Tnmroa_offer" data-taken="true"></article>',
-        );
+        mountMarket(offerCardHtml({ taken: true }));
         const homeClicks = countClicks(getTab('主页'));
 
         autoOpener.tick();
@@ -273,26 +350,39 @@ describe('市场页领取', () => {
 });
 
 describe('宝箱', () => {
+    /** 挂一个宝箱按钮, 返回它的点击计数 */
+    const mountChest = (
+        label = '宝箱 5',
+        disabled = false,
+    ): (() => number) => {
+        mount(chestButtonHtml(label, disabled));
+        const button = document
+            .querySelector('svg.tabler-icon-box')
+            ?.closest('button');
+        if (!button) throw new Error('宝箱按钮未挂载');
+        return countClicks(button);
+    };
+
     it('点宝箱并累计计数', () => {
         mountDock();
-        const button = document.createElement('button');
-        const icon = document.createElementNS(
-            'http://www.w3.org/2000/svg',
-            'svg',
-        );
-        icon.setAttribute('class', 'tabler-icon-box');
-        button.appendChild(icon);
-        const label = document.createElement('span');
-        label.textContent = '宝箱 5';
-        button.appendChild(label);
-        document.body.appendChild(button);
-        const clicks = countClicks(button);
+        const clicks = mountChest();
         const before = runtimeState.snapshot.chests;
 
         autoOpener.tick();
 
         expect(clicks()).toBe(1);
         expect(runtimeState.snapshot.chests).toBe(before + 1);
+    });
+
+    it('数量为 0 的宝箱不点', () => {
+        mountDock();
+        const clicks = mountChest('宝箱 0');
+        const before = runtimeState.snapshot.chests;
+
+        autoOpener.tick();
+
+        expect(clicks()).toBe(0);
+        expect(runtimeState.snapshot.chests).toBe(before);
     });
 
     it('连续点无效到上限后静音', async () => {
@@ -303,18 +393,7 @@ describe('宝箱', () => {
         );
 
         mountDock();
-        const button = document.createElement('button');
-        const icon = document.createElementNS(
-            'http://www.w3.org/2000/svg',
-            'svg',
-        );
-        icon.setAttribute('class', 'tabler-icon-box');
-        button.appendChild(icon);
-        const label = document.createElement('span');
-        label.textContent = '宝箱 5';
-        button.appendChild(label);
-        document.body.appendChild(button);
-        const clicks = countClicks(button);
+        const clicks = mountChest();
 
         // 每次等过宝箱冷却再点, 计数不会因为数量变化而重置
         for (let i = 0; i < CHEST_MAX_TRIES; i++) {
@@ -327,6 +406,71 @@ describe('宝箱', () => {
         freshOpener.tick();
         vi.advanceTimersByTime(1000);
         expect(clicks()).toBe(CHEST_MAX_TRIES);
+    });
+});
+
+describe('去市场领包信号', () => {
+    it('主页空状态出现「去市场领包」时跳市场', () => {
+        mountDock('主页');
+        mount(goMarketButtonHtml());
+        const button = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '去市场领包',
+        );
+        if (!button) throw new Error('按钮未挂载');
+        const goClicks = countClicks(button);
+        const marketClicks = countClicks(getTab('市场'));
+
+        autoOpener.tick();
+
+        expect(goClicks()).toBe(1);
+
+        // 点了之后页面像真实站点一样切到市场
+        for (const tab of document.querySelectorAll('button')) {
+            tab.removeAttribute('aria-current');
+        }
+        getTab('市场').setAttribute('aria-current', 'page');
+        autoOpener.tick();
+
+        expect(marketClicks()).toBe(0);
+    });
+
+    it('与角标共用跳转节流, 短时间内不会重复跳', () => {
+        mountDock('主页');
+        mount(goMarketButtonHtml());
+        const button = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '去市场领包',
+        );
+        if (!button) throw new Error('按钮未挂载');
+        const goClicks = countClicks(button);
+
+        autoOpener.tick();
+        expect(goClicks()).toBe(1);
+
+        // 还在 MARKET_JUMP_GAP 之内: 不重复点
+        vi.advanceTimersByTime(MARKET_JUMP_GAP - 1);
+        autoOpener.tick();
+        expect(goClicks()).toBe(1);
+
+        // 过了节流窗口, 空状态下它还会再提醒一次
+        vi.advanceTimersByTime(1);
+        autoOpener.tick();
+        expect(goClicks()).toBe(2);
+    });
+
+    it('被禁用的「去市场领包」不点', () => {
+        mountDock('主页');
+        mount(goMarketButtonHtml('去市场领包', true));
+        const button = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '去市场领包',
+        );
+        if (!button) throw new Error('按钮未挂载');
+        const goClicks = countClicks(button);
+        const marketClicks = countClicks(getTab('市场'));
+
+        autoOpener.tick();
+
+        expect(goClicks()).toBe(0);
+        expect(marketClicks()).toBe(0);
     });
 });
 
@@ -363,9 +507,7 @@ describe('空闲驻留', () => {
 
     /** 市场页挂一张已经领完的卡片, 表示「在市场页但没货」 */
     const mountEmptyMarket = (): void => {
-        mount(
-            '<article class="Tnmroa_offer" data-taken="true"></article>',
-        );
+        mountMarket(offerCardHtml({ taken: true }));
     };
 
     it('市场页没货时宽限内不急着走', async () => {
@@ -575,6 +717,10 @@ describe('空闲驻留', () => {
         // 宽限还没过, 货架刷新出新的一批
         const article = document.querySelector('article');
         if (!article) throw new Error('卡片未挂载');
+
+        // 真实站点的卡片只有一颗按钮, 领完时它是 disabled 的「已领取」。
+        // 货架刷新后那颗按钮整个换掉, 而不是在旧按钮后面再挂一颗。
+        article.querySelector('button')?.remove();
         article.setAttribute('data-taken', 'false');
         const button = document.createElement('button');
         button.textContent = '领取';
@@ -590,10 +736,7 @@ describe('空闲驻留', () => {
 
 describe('claimAll', () => {
     it('委托给市场模块的一次性领取', async () => {
-        mount(
-            '<article class="Tnmroa_offer" data-taken="false">' +
-                '<button>领取</button></article>',
-        );
+        mountMarket(offerCardHtml({ taken: false }));
         const button = document.querySelector('article button');
         if (!button) throw new Error('按钮未挂载');
         const clicks = countClicks(button);
