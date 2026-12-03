@@ -1,3 +1,7 @@
+import {
+    startAnchorHealth,
+    stopAnchorHealth,
+} from './core/anchorHealth.ts';
 import { autoOpener } from './core/autoOpener.ts';
 import { registerMenu } from './menu/menuCommand.ts';
 import { autoOpenConfig } from './store/userConfigStore.ts';
@@ -15,6 +19,7 @@ import { logger } from './util/logger.ts';
 const main = (): void => {
     registerMenu();
     startStatusBadge();
+    startAnchorHealth();
     startClaimAllButton();
 
     if (autoOpenConfig.autoStartStore.value) {
@@ -26,6 +31,7 @@ const main = (): void => {
     // 页面卸载时停掉所有定时器
     window.addEventListener('pagehide', () => {
         autoOpener.stop();
+        stopAnchorHealth();
         stopStatusBadge();
         stopClaimAllButton();
     });

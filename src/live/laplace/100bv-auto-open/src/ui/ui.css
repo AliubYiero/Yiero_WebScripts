@@ -12,6 +12,12 @@
     user-select: none;
 }
 
+.laplace-100bv-badge-broken {
+    background: rgba(190, 18, 60, 0.92);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+    font-weight: 600;
+}
+
 .laplace-100bv-claim {
     margin-left: auto;
     padding: 2px 12px;
