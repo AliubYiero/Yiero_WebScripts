@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+    findContinueGameButton,
     findKeepCardsButton,
     findNextCardButton,
     findOpenButton,
@@ -239,10 +240,21 @@ describe('readPackStock', () => {
 describe('等级提升弹窗', () => {
     it('弹窗里的「继续游戏」可定位', () => {
         mount(levelUpDialogHtml());
-        const button = document.querySelector(
-            '[role="dialog"] button',
-        );
 
-        expect(button?.textContent).toBe('继续游戏');
+        expect(findContinueGameButton()?.textContent?.trim()).toBe(
+            '继续游戏',
+        );
+    });
+
+    it('没有弹窗时返回 null', () => {
+        mount(stageHtml());
+
+        expect(findContinueGameButton()).toBeNull();
+    });
+
+    it('弹窗里的「继续游戏」被禁用时不返回', () => {
+        mount(levelUpDialogHtml({ disabled: true }));
+
+        expect(findContinueGameButton()).toBeNull();
     });
 });

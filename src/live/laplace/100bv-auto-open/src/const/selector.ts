@@ -5,17 +5,15 @@
  * 函数。每个函数回答「这个界面元素现在是哪一个」, 返回元素或
  * null, 不抛异常, 判空交给调用方。
  *
- * 查询顺序固定为「aria-label -> data-* -> 精确文案 -> class 兜底」。
- * 语义属性是给用户和辅助技术的, 站点改名成本高; class 是 Tailwind
- * 构建期的原子类, 只作最后的兜底。
+ * 一律优先语义信号: aria-label / aria-current / data-* 这类属性是
+ * 给用户与辅助技术的, 站点改名成本高; 其次是照抄界面文案; 实在没有
+ * 语义锚点时才用图标 class, 且只认 tabler 那种稳定的图标名, 不碰
+ * Tailwind 的原子类。
  *
  * 已知存在但不要接: 站点自带的「连开全部基础包」「暂停连开」批量
  * 开关。它和脚本的四步链路功能重叠, 用户裁定绝对不点; 它既不带
  * 礼物图标也不是卡包货位, 本来就不会落进任何判据, 这里再写一遍是
  * 防止后来者顺手接上。
- *
- * 文件末尾还留着开包链路的三条旧常量, 归 02 票迁移; 新链路不要再
- * 引用它们。
  */
 import { canClick } from '../dom/click.ts';
 
@@ -30,11 +28,14 @@ const queryFirst = <T extends HTMLElement>(
     return null;
 };
 
-/** 从文案里读出数字, 读不到时按 0 处理 */
-const parseCount = (text: string): number => {
+/** 从文案里读出数字, 读不到时返回 null */
+const readCount = (text: string): number | null => {
     const count = Number.parseInt(text.replace(/\D/g, ''), 10);
-    return Number.isFinite(count) ? count : 0;
+    return Number.isFinite(count) ? count : null;
 };
+
+/** 从文案里读出数字, 读不到时按 0 处理 */
+const parseCount = (text: string): number => readCount(text) ?? 0;
 
 /** 底部导航四个标签的文案 */
 export const DOCK_LABEL = {
@@ -43,9 +44,6 @@ export const DOCK_LABEL = {
     trophy: '奖杯',
     market: '市场',
 } as const;
-
-/** 记录当前页导航标签的状态属性 */
-export const ARIA_CURRENT_SELECTOR = '[aria-current="page"]';
 
 /**
  * 底部导航容器
@@ -120,6 +118,14 @@ export const readDockBadge = (): number => {
 };
 
 /**
+ * 市场商品卡的判据
+ *
+ * `data-taken` 标记领取状态, `data-shelf` 标记货架档次, 两者都是
+ * 业务属性, 比 class 稳。市场 section 与商品卡两处定位共用这一条。
+ */
+const OFFER_CARD = 'article[data-taken]';
+
+/**
  * 市场页的货架 section
  *
  * 站点在点开「市场」后往 main 里挂一个 section, 里面是商品卡与特殊
@@ -129,9 +135,7 @@ export const readDockBadge = (): number => {
  * 商品卡全没了才退回按 h2 文案找。
  */
 export const findMarketSection = (): HTMLElement | null => {
-    const offer = document.querySelector<HTMLElement>(
-        'article[data-taken]',
-    );
+    const offer = document.querySelector<HTMLElement>(OFFER_CARD);
     const section = offer?.closest<HTMLElement>('section') ?? null;
     if (section !== null) return section;
 
@@ -144,23 +148,12 @@ export const findMarketSection = (): HTMLElement | null => {
 };
 
 /**
- * 市场商品卡的判据
- *
- * `data-taken` 标记领取状态, `data-shelf` 标记货架档次, 两者都是
- * 业务属性, 比 class 稳。
- */
-const OFFER_CARD = 'article[data-taken]';
-
-/**
  * 特殊领取按钮上的礼物图标
  *
  * 站点用 tabler 图标集。注意主页「我的卡包」里的「兑换礼物码」也带
  * 这个图标, 所以判据必须限定在市场 section 内, 否则会误点它。
  */
 const GIFT_ICON = 'svg.tabler-icon-gift';
-
-/** 宝箱按钮上的图标 */
-const CHEST_ICON = 'svg.tabler-icon-box';
 
 /** 宝箱按钮的文案前缀 */
 const CHEST_LABEL = '宝箱';
@@ -217,8 +210,8 @@ export const listOfferClaimButtons = (): HTMLButtonElement[] => {
  * 「等级 X 解锁」带锁图标且 disabled, 倒计时「02:58 后可再领」也是
  * disabled, 都会被 canClick 挡掉。
  *
- * 站点自带的「连开全部基础包 / 暂停连开」既不是卡包货位也不带礼物
- * 图标, 本来就不会落进这里; 已知存在, 不要接。
+ * 站点自带的「连开全部基础包 / 暂停连开」不落进这里, 理由见文件头
+ * 的「已知存在但不要接」。
  */
 export const listSpecialClaimButtons = (): HTMLButtonElement[] => {
     const section = findMarketSection();
@@ -270,24 +263,26 @@ export interface ChestTarget {
 /**
  * 右上角的「宝箱 N」按钮
  *
- * 判据: 文案以「宝箱」开头 + 可点 + 数量大于 0。文案里解析不出数字时
- * 仍返回按钮, 数量按 0 记, 与改版前的行为一致。
+ * 判据只看按钮自身: 文案以「宝箱」开头 + 可点 + 数量大于 0。文案里
+ * 解析不出数字时仍返回按钮, 数量按 0 记, 与改版前的行为一致。
+ *
+ * 早先这里还要求按钮里带 `svg.tabler-icon-box`, 但站点现在把宝箱
+ * 图标换成了内联的金色 svg, 那条路会静默失效 —— 图标长什么样不是
+ * 业务信号, 文案与数量才是, 所以不再按图标认。
  */
 export const findChestButton = (): ChestTarget | null => {
-    for (const icon of document.querySelectorAll(CHEST_ICON)) {
-        const button = icon.closest('button');
-        if (!button || !canClick(button)) continue;
+    for (const button of document.querySelectorAll<HTMLButtonElement>(
+        'button',
+    )) {
+        if (!canClick(button)) continue;
 
         const text = (button.textContent || '').trim();
         if (!text.startsWith(CHEST_LABEL)) continue;
 
-        const count = Number.parseInt(text.replace(/\D/g, ''), 10);
-        if (Number.isFinite(count) && count <= 0) continue;
+        const count = readCount(text);
+        if (count !== null && count <= 0) continue;
 
-        return {
-            button,
-            count: Number.isFinite(count) ? count : 0,
-        };
+        return { button, count: count ?? 0 };
     }
     return null;
 };
@@ -297,18 +292,8 @@ export const findChestButton = (): ChestTarget | null => {
  *
  * 卡包轨拆空时才出现, 是「该去市场了」的信号之一。
  */
-export const findGoMarketButton = (): HTMLButtonElement | null => {
-    for (const button of document.querySelectorAll<HTMLButtonElement>(
-        'button',
-    )) {
-        if (!canClick(button)) continue;
-        if ((button.textContent || '').trim() !== GO_MARKET_LABEL) {
-            continue;
-        }
-        return button;
-    }
-    return null;
-};
+export const findGoMarketButton = (): HTMLButtonElement | null =>
+    findButtonByText(GO_MARKET_LABEL);
 
 /**
  * 主页舞台上「打开 XX 包」的按钮

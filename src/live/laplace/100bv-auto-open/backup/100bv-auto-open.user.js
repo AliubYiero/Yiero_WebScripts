@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           LAPLACE 100BV 自动开卡包
 // @description    自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停
-// @version        0.2.0
+// @version        0.2.1
 // @author         Yiero
 // @match          https://laplace.live/100bv*
 // @run-at         document-idle
@@ -369,10 +369,11 @@
     }
     return null;
   };
-  const parseCount = (text) => {
+  const readCount = (text) => {
     const count = Number.parseInt(text.replace(/\D/g, ""), 10);
-    return Number.isFinite(count) ? count : 0;
+    return Number.isFinite(count) ? count : null;
   };
+  const parseCount = (text) => readCount(text) ?? 0;
   const DOCK_LABEL = {
     home: "\u4E3B\u9875",
     market: "\u5E02\u573A"
@@ -408,10 +409,9 @@
       market.querySelector("small")?.textContent ?? ""
     );
   };
+  const OFFER_CARD = "article[data-taken]";
   const findMarketSection = () => {
-    const offer = document.querySelector(
-      "article[data-taken]"
-    );
+    const offer = document.querySelector(OFFER_CARD);
     const section = offer?.closest("section") ?? null;
     if (section !== null) return section;
     for (const heading of document.querySelectorAll("h2")) {
@@ -421,9 +421,7 @@
     }
     return null;
   };
-  const OFFER_CARD = "article[data-taken]";
   const GIFT_ICON = "svg.tabler-icon-gift";
-  const CHEST_ICON = "svg.tabler-icon-box";
   const CHEST_LABEL = "\u5B9D\u7BB1";
   const GO_MARKET_LABEL = "\u53BB\u5E02\u573A\u9886\u5305";
   const NEXT_CARD_LABEL = "\u4E0B\u4E00\u5F20";
@@ -462,32 +460,19 @@
     (button) => !exclude?.has(button)
   ) ?? null;
   const findChestButton = () => {
-    for (const icon of document.querySelectorAll(CHEST_ICON)) {
-      const button = icon.closest("button");
-      if (!button || !canClick(button)) continue;
-      const text = (button.textContent || "").trim();
-      if (!text.startsWith(CHEST_LABEL)) continue;
-      const count = Number.parseInt(text.replace(/\D/g, ""), 10);
-      if (Number.isFinite(count) && count <= 0) continue;
-      return {
-        button,
-        count: Number.isFinite(count) ? count : 0
-      };
-    }
-    return null;
-  };
-  const findGoMarketButton = () => {
     for (const button of document.querySelectorAll(
       "button"
     )) {
       if (!canClick(button)) continue;
-      if ((button.textContent || "").trim() !== GO_MARKET_LABEL) {
-        continue;
-      }
-      return button;
+      const text = (button.textContent || "").trim();
+      if (!text.startsWith(CHEST_LABEL)) continue;
+      const count = readCount(text);
+      if (count !== null && count <= 0) continue;
+      return { button, count: count ?? 0 };
     }
     return null;
   };
+  const findGoMarketButton = () => findButtonByText(GO_MARKET_LABEL);
   const findOpenButton = () => {
     for (const button of document.querySelectorAll(
       'button[aria-label^="\u6253\u5F00"]'
@@ -546,6 +531,37 @@
     if (!autoOpenConfig.debugStore.value) return;
     logger.log(...args);
   };
+  const lastHitAt = /* @__PURE__ */ new WeakMap();
+  const hit = (element, cooldown) => {
+    if (!canClick(element)) return false;
+    const now = performance.now();
+    const previous = lastHitAt.get(element);
+    if (cooldown && previous !== void 0 && now - previous < cooldown) {
+      return false;
+    }
+    lastHitAt.set(element, now);
+    tap(element);
+    debugLog("hit", element);
+    return true;
+  };
+  const hitTarget = (element, cooldown, onHit) => {
+    if (element === null || !canClick(element)) return false;
+    if (hit(element, cooldown)) onHit?.();
+    return true;
+  };
+  const clickTab = (label) => {
+    const tab = findDockTab(label);
+    if (tab === null) return false;
+    return hit(tab, NAV_COOLDOWN);
+  };
+  const readBadge = () => readDockBadge();
+  const getActiveTab = () => findActiveTab();
+  const isActiveTab = (label) => {
+    const active = getActiveTab();
+    if (active === null) return false;
+    return (active.textContent ?? "").includes(label);
+  };
+  const isOnHomeTab = () => isActiveTab(DOCK_LABEL.home);
   const ANCHORS = {
     dock: {
       id: "dock",
@@ -560,11 +576,7 @@
   };
   const states = /* @__PURE__ */ new Map();
   let timer = null;
-  const isMarketActive = () => {
-    const active = findActiveTab();
-    if (active === null) return false;
-    return (active.textContent ?? "").includes(DOCK_LABEL.market);
-  };
+  const isMarketActive = () => isActiveTab(DOCK_LABEL.market);
   const requiredAnchors = () => {
     const ids = ["dock"];
     if (isMarketActive()) ids.push("marketSection");
@@ -574,11 +586,8 @@
   const scanAnchors = () => {
     const required = requiredAnchors();
     const requiredIds = new Set(required.map((anchor) => anchor.id));
-    for (const [id, state] of states) {
+    for (const id of [...states.keys()]) {
       if (requiredIds.has(id)) continue;
-      if (state.unhealthy) {
-        logger.info(`\u951A\u70B9\u6062\u590D: ${ANCHORS[id].label}`);
-      }
       states.delete(id);
     }
     for (const anchor of required) {
@@ -630,37 +639,6 @@
     states.clear();
   };
   const findChest = () => findChestButton();
-  const lastHitAt = /* @__PURE__ */ new WeakMap();
-  const hit = (element, cooldown) => {
-    if (!canClick(element)) return false;
-    const now = performance.now();
-    const previous = lastHitAt.get(element);
-    if (cooldown && previous !== void 0 && now - previous < cooldown) {
-      return false;
-    }
-    lastHitAt.set(element, now);
-    tap(element);
-    debugLog("hit", element);
-    return true;
-  };
-  const hitTarget = (element, cooldown, onHit) => {
-    if (element === null || !canClick(element)) return false;
-    if (hit(element, cooldown)) onHit?.();
-    return true;
-  };
-  const clickTab = (label) => {
-    const tab = findDockTab(label);
-    if (tab === null) return false;
-    return hit(tab, NAV_COOLDOWN);
-  };
-  const readBadge = () => readDockBadge();
-  const getActiveTab = () => findActiveTab();
-  const isActiveTab = (label) => {
-    const active = getActiveTab();
-    if (active === null) return false;
-    return (active.textContent ?? "").includes(label);
-  };
-  const isOnHomeTab = () => isActiveTab(DOCK_LABEL.home);
   class RuntimeState {
     constructor() {
       this.stats = {
@@ -909,7 +887,8 @@
      * 换品种的点击与开包冷却无关, 用的是导航冷却, 所以切换本身不会
      * 让下一次开包多等。
      *
-     * @returns 本帧是否发出了切换点击
+     * @returns 本帧是否选中了下一个候选 (冷却挡下的点击也算选中,
+     * 交给下一帧重试)
      */
     switchExhaustedPack() {
       const selected = findSelectedPackOption();

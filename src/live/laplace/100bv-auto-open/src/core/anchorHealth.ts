@@ -1,6 +1,5 @@
 import {
     DOCK_LABEL,
-    findActiveTab,
     findDock,
     findMarketSection,
 } from '../const/selector.ts';
@@ -8,6 +7,7 @@ import {
     ANCHOR_HEALTH_INTERVAL,
     ANCHOR_HEALTH_MAX_MISSES,
 } from '../const/timing.ts';
+import { isActiveTab } from '../dom/dock.ts';
 import { logger } from '../util/logger.ts';
 
 /**
@@ -66,11 +66,7 @@ const states = new Map<AnchorId, AnchorState>();
 let timer: ReturnType<typeof setInterval> | null = null;
 
 /** 当前激活的导航标签是否是市场 */
-const isMarketActive = (): boolean => {
-    const active = findActiveTab();
-    if (active === null) return false;
-    return (active.textContent ?? '').includes(DOCK_LABEL.market);
-};
+const isMarketActive = (): boolean => isActiveTab(DOCK_LABEL.market);
 
 /**
  * 当前激活标签下必须存在的锚点
@@ -98,11 +94,10 @@ export const scanAnchors = (): void => {
     const required = requiredAnchors();
     const requiredIds = new Set(required.map((anchor) => anchor.id));
 
-    for (const [id, state] of states) {
+    // 离开必存集合只表示这个页面不再要求它, 不是「恢复了」:
+    // 恢复的日志只留给仍在必存集合内、由不健康转健康的那些。
+    for (const id of [...states.keys()]) {
         if (requiredIds.has(id)) continue;
-        if (state.unhealthy) {
-            logger.info(`锚点恢复: ${ANCHORS[id].label}`);
-        }
         states.delete(id);
     }
 

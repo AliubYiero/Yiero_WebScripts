@@ -786,22 +786,9 @@ const CASES = [
                 ].find((button) =>
                     (button.textContent ?? '').includes('兑换礼物码'),
                 );
-                const section = gift?.closest('section') ?? null;
-
                 // 主页的「兑换礼物码」也带礼物图标，市场判据必须把它
                 // 排除掉：没有商品卡时找不到市场 section。
-                const card = document.querySelector(
-                    'article[data-taken]',
-                );
-
-                return {
-                    hasGift: gift !== null,
-                    hasMarketCard: card !== null,
-                    sectionText: (section?.textContent ?? '').slice(
-                        0,
-                        40,
-                    ),
-                };
+                return { hasGift: gift !== null };
             });
 
             await switchTab(page, '市场');
@@ -861,10 +848,15 @@ const CASES = [
             await openApp(page);
 
             const chest = await page.evaluate(() => {
-                const icon = document.querySelector(
-                    'svg.tabler-icon-box',
-                );
-                const button = icon?.closest('button') ?? null;
+                // 宝箱的图标站点换过两次实现, 只按文案认, 与定位
+                // 函数保持同一套判据。
+                const button =
+                    [...document.querySelectorAll('button')].find(
+                        (item) =>
+                            (item.textContent ?? '')
+                                .trim()
+                                .startsWith('宝箱'),
+                    ) ?? null;
                 if (!button) return { found: false };
 
                 const text = (button.textContent ?? '').trim();

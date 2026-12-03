@@ -3,6 +3,7 @@ import { findChest } from '../src/chest/chest.ts';
 import {
     BOX_SVG,
     chestButtonHtml,
+    GOLD_CHEST_SVG,
     mountHtml,
     mountMarket,
     offerCardHtml,
@@ -25,6 +26,26 @@ describe('findChest', () => {
 
         expect(target?.button.textContent).toContain('宝箱');
         expect(target?.count).toBe(17);
+    });
+
+    it('站点把图标换成内联 svg 后照样认得出', () => {
+        mountHtml(chestButtonHtml('宝箱19'));
+
+        const target = findChest();
+
+        expect(target?.count).toBe(19);
+    });
+
+    it('老版 tabler 图标的宝箱也能认', () => {
+        mountHtml(chestButtonHtml('宝箱 4', false, BOX_SVG));
+
+        expect(findChest()?.count).toBe(4);
+    });
+
+    it('只有宝箱图标、没有按钮文案时返回 null', () => {
+        mountHtml('<button>' + GOLD_CHEST_SVG + '</button>');
+
+        expect(findChest()).toBeNull();
     });
 
     it('数量为 0 的宝箱会被忽略', () => {

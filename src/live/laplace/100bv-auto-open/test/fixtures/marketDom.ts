@@ -18,9 +18,19 @@ export const GIFT_SVG =
 export const LOCK_SVG =
     '<svg class="tabler-icon tabler-icon-lock" viewBox="0 0 24 24"></svg>';
 
-/** 宝箱图标 */
+/** 老版宝箱图标 (tabler 图标集) */
 export const BOX_SVG =
     '<svg class="tabler-icon tabler-icon-box" viewBox="0 0 24 24"></svg>';
+
+/**
+ * 现版宝箱图标
+ *
+ * 站点不再用 tabler 图标集, 宝箱换成内联的金色 svg, class 只剩原子类。
+ * 定位函数不该认这种 class, 夹具里照抄它的形状用来守住这条边界。
+ */
+export const GOLD_CHEST_SVG =
+    '<svg class="size-5 overflow-visible group-disabled/chest:grayscale" ' +
+    'viewBox="0 0 24 24"></svg>';
 
 /** 一张商品卡 */
 export interface OfferSpec {
@@ -111,10 +121,11 @@ export const homeGiftSectionHtml = (): string =>
 export const chestButtonHtml = (
     label = '宝箱 17',
     disabled = false,
+    icon = GOLD_CHEST_SVG,
 ): string =>
-    '<button data-slot="button" class="h-9" ' +
+    '<button data-slot="button" class="group/chest h-9" ' +
     `${disabled ? 'disabled=""' : ''}>` +
-    BOX_SVG +
+    icon +
     label +
     '</button>';
 

@@ -113,14 +113,24 @@ export const pagerHtml = (spec: {
     );
 };
 
+/** 等级提升弹窗的选项 */
+export interface LevelUpDialogSpec {
+    /** 关闭按钮是否禁用 (弹窗正在收尾时会出现) */
+    disabled?: boolean;
+}
+
 /** 等级提升弹窗 */
-export const levelUpDialogHtml = (): string =>
+export const levelUpDialogHtml = (
+    spec: LevelUpDialogSpec = {},
+): string =>
     '<div role="dialog" data-slot="dialog-content">' +
     '<h2>等级提升</h2>' +
     '<p>等级 2 / 10</p>' +
     '<p>宝箱奖励 +1</p>' +
     '<p>基础抽卡概率 12%</p>' +
-    '<button>继续游戏</button>' +
+    (spec.disabled
+        ? '<button disabled="">继续游戏</button>'
+        : '<button>继续游戏</button>') +
     '</div>';
 
 /** 主页的卡包轨 */

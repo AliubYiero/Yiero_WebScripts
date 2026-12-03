@@ -146,7 +146,8 @@ class AutoOpener {
         // 开包动画播放期间页面处于「打开中」, 这段时间不要点任何东西
         if (isOpeningPack()) return true;
 
-        // 开包四步: 打开 -> 下一张 -> 收好卡片
+        // 开包三步: 打开 -> 下一张 -> 收好卡片 (第四步「继续游戏」
+        // 已经在最上面处理过, 它必须排在打开之前)
         if (
             hitTarget(findOpenButton(), SAFE_COOLDOWN, () =>
                 runtimeState.addPack(),
@@ -282,7 +283,8 @@ class AutoOpener {
      * 换品种的点击与开包冷却无关, 用的是导航冷却, 所以切换本身不会
      * 让下一次开包多等。
      *
-     * @returns 本帧是否发出了切换点击
+     * @returns 本帧是否选中了下一个候选 (冷却挡下的点击也算选中,
+     * 交给下一帧重试)
      */
     private switchExhaustedPack(): boolean {
         const selected = findSelectedPackOption();

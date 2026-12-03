@@ -281,7 +281,6 @@ describe('tick 的优先级', () => {
     it('角标挂在导航栏外面时不算数', () => {
         mountDock();
         const stray = document.createElement('span');
-        stray.className = 'Tnmroa_dockBadge';
         stray.textContent = '2';
         document.body.appendChild(stray);
         const marketClicks = countClicks(getTab('市场'));
@@ -397,9 +396,10 @@ describe('宝箱', () => {
         disabled = false,
     ): (() => number) => {
         mount(chestButtonHtml(label, disabled));
-        const button = document
-            .querySelector('svg.tabler-icon-box')
-            ?.closest('button');
+        const button =
+            [...document.querySelectorAll('button')].find((item) =>
+                (item.textContent ?? '').trim().startsWith('宝箱'),
+            ) ?? null;
         if (!button) throw new Error('宝箱按钮未挂载');
         return countClicks(button);
     };
@@ -923,13 +923,20 @@ describe('空闲驻留', () => {
         opener.tick();
         expect(marketClicks()).toBe(2);
     });
-    it('主页一直有卡包时不会去市场驻留', async () => {
-        const { opener } = await freshOpener();
+    it('主页一直有包可开时不会去市场驻留', async () => {
+        const { opener, state } = await freshOpener();
         mountDock('主页');
-        const pack = document.createElement('button');
-        pack.className = 'YcQuNW_packet';
-        document.body.appendChild(pack);
+        mount(
+            packRailHtml(
+                packOptionHtml({
+                    key: 'basic:1',
+                    stock: 9,
+                    selected: true,
+                }),
+            ) + stageHtml({ name: '基础包' }),
+        );
         const marketClicks = countClicks(getTab('市场'));
+        const before = state.snapshot.packs;
 
         for (let i = 0; i < 5; i++) {
             opener.tick();
@@ -937,6 +944,7 @@ describe('空闲驻留', () => {
         }
 
         expect(marketClicks()).toBe(0);
+        expect(state.snapshot.packs).toBeGreaterThan(before);
     });
     it('停在图鉴标签时回到主页', async () => {
         const { opener } = await freshOpener();
@@ -952,10 +960,7 @@ describe('空闲驻留', () => {
     it('领完回主页后, 残留角标不会再把人推回市场', async () => {
         const { opener } = await freshOpener();
         mountDock('市场');
-        mount(
-            '<article class="Tnmroa_offer" data-taken="false">' +
-                '<button>领取</button></article>',
-        );
+        mountMarket(offerCardHtml({ taken: false }));
         mountBadge('3');
         const homeClicks = countClicks(getTab('主页'));
         const marketClicks = countClicks(getTab('市场'));
