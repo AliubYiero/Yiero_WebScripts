@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           LAPLACE 100BV 自动开卡包
 // @description    自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停
-// @version        0.1.2
+// @version        0.2.0
 // @author         Yiero
 // @match          https://laplace.live/100bv*
 // @run-at         document-idle
@@ -51,33 +51,6 @@
 ==/UserConfig== */
 (function() {
   "use strict";
-  const SEL = {
-    /** 「立即开包」按钮 */
-    go: "button.m_I2fG_go",
-    /** 「推进 / 继续」按钮 */
-    advance: "button.Tnmroa_advanceAction",
-    /** 卡包按钮 */
-    pack: "button.YcQuNW_packet",
-    /** 底部导航栏的标签按钮 */
-    dockTab: "nav.Tnmroa_dock button.Tnmroa_dockTab",
-    /** 导航栏上的未读角标 */
-    dockBadge: ".Tnmroa_dockBadge",
-    /** 市场里的单个商品卡片 */
-    offer: "article.Tnmroa_offer",
-    /** 市场里可领取的商品按钮 */
-    claimable: 'article.Tnmroa_offer[data-taken="false"] button:not(:disabled)',
-    /** 未被禁用的按钮 */
-    enabledButton: "button:not(:disabled)",
-    /** 宝箱图标 */
-    chestIcon: "svg.tabler-icon-box",
-    /** 礼物图标: 用于识别特殊领取按钮 (含黄金主播包) */
-    giftIcon: "svg.tabler-icon-gift"
-  };
-  const DOCK_LABEL = {
-    home: "\u4E3B\u9875",
-    market: "\u5E02\u573A"
-  };
-  const ARIA_CURRENT_SELECTOR = '[aria-current="page"]';
   class GmStorage {
     key;
     defaultValue;
@@ -389,13 +362,111 @@
       new MouseEvent("click", { ...mouseInit, buttons: 0 })
     );
   };
-  const findChest = () => {
-    const icons = document.querySelectorAll(SEL.chestIcon);
-    for (const icon of icons) {
+  const queryFirst = (selectors) => {
+    for (const selector of selectors) {
+      const element = document.querySelector(selector);
+      if (element !== null) return element;
+    }
+    return null;
+  };
+  const parseCount = (text) => {
+    const count = Number.parseInt(text.replace(/\D/g, ""), 10);
+    return Number.isFinite(count) ? count : 0;
+  };
+  const DOCK_LABEL = {
+    home: "\u4E3B\u9875",
+    market: "\u5E02\u573A"
+  };
+  const findDock = () => queryFirst([
+    'nav[aria-label="\u6E38\u620F\u5BFC\u822A"]',
+    "nav[data-vt-dock]",
+    "nav"
+  ]);
+  const listDockTabs = () => {
+    const dock = findDock();
+    if (dock === null) return [];
+    return [...dock.querySelectorAll("button")];
+  };
+  const findDockTab = (label) => {
+    if (label === "") return null;
+    for (const tab of listDockTabs()) {
+      if ((tab.textContent ?? "").includes(label)) return tab;
+    }
+    return null;
+  };
+  const findActiveTab = () => {
+    const dock = findDock();
+    if (dock === null) return null;
+    return dock.querySelector('[aria-current="page"]') ?? dock.querySelector(
+      '[aria-current]:not([aria-current="false"])'
+    );
+  };
+  const readDockBadge = () => {
+    const market = findDockTab(DOCK_LABEL.market);
+    if (market === null) return 0;
+    return parseCount(
+      market.querySelector("small")?.textContent ?? ""
+    );
+  };
+  const findMarketSection = () => {
+    const offer = document.querySelector(
+      "article[data-taken]"
+    );
+    const section = offer?.closest("section") ?? null;
+    if (section !== null) return section;
+    for (const heading of document.querySelectorAll("h2")) {
+      if (!(heading.textContent ?? "").includes("\u5E02\u573A")) continue;
+      const parent = heading.closest("section");
+      if (parent !== null) return parent;
+    }
+    return null;
+  };
+  const OFFER_CARD = "article[data-taken]";
+  const GIFT_ICON = "svg.tabler-icon-gift";
+  const CHEST_ICON = "svg.tabler-icon-box";
+  const CHEST_LABEL = "\u5B9D\u7BB1";
+  const GO_MARKET_LABEL = "\u53BB\u5E02\u573A\u9886\u5305";
+  const NEXT_CARD_LABEL = "\u4E0B\u4E00\u5F20";
+  const KEEP_CARDS_LABEL = "\u6536\u597D\u5361\u7247";
+  const CONTINUE_GAME_LABEL = "\u7EE7\u7EED\u6E38\u620F";
+  const listOfferClaimButtons = () => {
+    const section = findMarketSection();
+    if (section === null) return [];
+    const buttons = [];
+    for (const card of section.querySelectorAll(
+      OFFER_CARD
+    )) {
+      if (card.dataset.taken !== "false") continue;
+      const button = card.querySelector("button");
+      if (!button || !canClick(button)) continue;
+      buttons.push(button);
+    }
+    return buttons;
+  };
+  const listSpecialClaimButtons = () => {
+    const section = findMarketSection();
+    if (section === null) return [];
+    const buttons = [];
+    for (const button of section.querySelectorAll(
+      "button"
+    )) {
+      if (button.closest(OFFER_CARD)) continue;
+      if (!button.querySelector(GIFT_ICON)) continue;
+      if (!canClick(button)) continue;
+      buttons.push(button);
+    }
+    return buttons;
+  };
+  const findOfferClaimButton = (exclude) => listOfferClaimButtons().find((button) => !exclude?.has(button)) ?? null;
+  const findSpecialClaimButton = (exclude) => listSpecialClaimButtons().find(
+    (button) => !exclude?.has(button)
+  ) ?? null;
+  const findChestButton = () => {
+    for (const icon of document.querySelectorAll(CHEST_ICON)) {
       const button = icon.closest("button");
       if (!button || !canClick(button)) continue;
       const text = (button.textContent || "").trim();
-      if (!text.startsWith("\u5B9D\u7BB1")) continue;
+      if (!text.startsWith(CHEST_LABEL)) continue;
       const count = Number.parseInt(text.replace(/\D/g, ""), 10);
       if (Number.isFinite(count) && count <= 0) continue;
       return {
@@ -405,6 +476,59 @@
     }
     return null;
   };
+  const findGoMarketButton = () => {
+    for (const button of document.querySelectorAll(
+      "button"
+    )) {
+      if (!canClick(button)) continue;
+      if ((button.textContent || "").trim() !== GO_MARKET_LABEL) {
+        continue;
+      }
+      return button;
+    }
+    return null;
+  };
+  const findOpenButton = () => {
+    for (const button of document.querySelectorAll(
+      'button[aria-label^="\u6253\u5F00"]'
+    )) {
+      if (button.getAttribute("aria-busy") === "true") continue;
+      if (!canClick(button)) continue;
+      return button;
+    }
+    return null;
+  };
+  const isOpeningPack = () => document.querySelector('[data-opening="true"]') !== null;
+  const findButtonByText = (label) => {
+    for (const button of document.querySelectorAll(
+      "button"
+    )) {
+      if (!canClick(button)) continue;
+      if ((button.textContent || "").trim() === label)
+        return button;
+    }
+    return null;
+  };
+  const findNextCardButton = () => findButtonByText(NEXT_CARD_LABEL);
+  const findKeepCardsButton = () => findButtonByText(KEEP_CARDS_LABEL);
+  const findContinueGameButton = () => findButtonByText(CONTINUE_GAME_LABEL);
+  const listPackOptions = () => [
+    ...document.querySelectorAll(
+      "button[data-pack-key]"
+    )
+  ];
+  const findSelectedPackOption = () => document.querySelector(
+    'button[data-pack-key][aria-pressed="true"]'
+  );
+  const readPackStock = (option) => {
+    const label = option.getAttribute("aria-label") ?? "";
+    const stock = /×\s*(\d+)/.exec(label);
+    return parseCount(stock?.[1] ?? "");
+  };
+  const isPackExhausted = (option) => readPackStock(option) <= 0;
+  const findAvailablePackOption = (exclude) => listPackOptions().find(
+    (option) => !exclude?.has(option) && !isPackExhausted(option) && canClick(option)
+  ) ?? null;
   const SAFE_COOLDOWN = 500;
   const CLAIM_GAP = 200;
   const NAV_COOLDOWN = 1500;
@@ -415,11 +539,97 @@
   const CHEST_MUTE_MS = 3e4;
   const UI_INTERVAL = 500;
   const CLAIM_ALL_MAX_ROUNDS = 100;
+  const ANCHOR_HEALTH_INTERVAL = 5e3;
+  const ANCHOR_HEALTH_MAX_MISSES = 3;
   const logger = new Logger("100BV \u81EA\u52A8\u5F00\u5361\u5305");
   const debugLog = (...args) => {
     if (!autoOpenConfig.debugStore.value) return;
     logger.log(...args);
   };
+  const ANCHORS = {
+    dock: {
+      id: "dock",
+      label: "\u5BFC\u822A\u680F",
+      find: () => findDock()
+    },
+    marketSection: {
+      id: "marketSection",
+      label: "\u5E02\u573A section",
+      find: () => findMarketSection()
+    }
+  };
+  const states = /* @__PURE__ */ new Map();
+  let timer = null;
+  const isMarketActive = () => {
+    const active = findActiveTab();
+    if (active === null) return false;
+    return (active.textContent ?? "").includes(DOCK_LABEL.market);
+  };
+  const requiredAnchors = () => {
+    const ids = ["dock"];
+    if (isMarketActive()) ids.push("marketSection");
+    return ids.map((id) => ANCHORS[id]);
+  };
+  const missingSeconds = (misses) => Math.round(misses * ANCHOR_HEALTH_INTERVAL / 1e3);
+  const scanAnchors = () => {
+    const required = requiredAnchors();
+    const requiredIds = new Set(required.map((anchor) => anchor.id));
+    for (const [id, state] of states) {
+      if (requiredIds.has(id)) continue;
+      if (state.unhealthy) {
+        logger.info(`\u951A\u70B9\u6062\u590D: ${ANCHORS[id].label}`);
+      }
+      states.delete(id);
+    }
+    for (const anchor of required) {
+      const present = anchor.find() !== null;
+      let state = states.get(anchor.id);
+      if (state === void 0) {
+        state = { misses: 0, unhealthy: false };
+        states.set(anchor.id, state);
+      }
+      if (present) {
+        if (state.unhealthy) {
+          logger.info(`\u951A\u70B9\u6062\u590D: ${anchor.label}`);
+        }
+        state.misses = 0;
+        state.unhealthy = false;
+        continue;
+      }
+      state.misses++;
+      if (state.unhealthy) continue;
+      if (state.misses < ANCHOR_HEALTH_MAX_MISSES) continue;
+      state.unhealthy = true;
+      logger.warn(
+        `\u951A\u70B9\u5931\u6548: ${anchor.label} \u8FDE\u7EED ${state.misses} \u6B21 (\u7EA6 ${missingSeconds(state.misses)} \u79D2) \u6CA1\u627E\u5230`
+      );
+    }
+  };
+  const readAnchorFailures = () => {
+    const failures = [];
+    for (const [id, state] of states) {
+      if (!state.unhealthy) continue;
+      failures.push({
+        id,
+        label: ANCHORS[id].label,
+        misses: state.misses
+      });
+    }
+    return failures;
+  };
+  const startAnchorHealth = () => {
+    if (timer !== null) return;
+    scanAnchors();
+    timer = setInterval(scanAnchors, ANCHOR_HEALTH_INTERVAL);
+  };
+  const stopAnchorHealth = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = null;
+    }
+    states.clear();
+  };
+  const findChest = () => findChestButton();
   const lastHitAt = /* @__PURE__ */ new WeakMap();
   const hit = (element, cooldown) => {
     if (!canClick(element)) return false;
@@ -433,36 +643,22 @@
     debugLog("hit", element);
     return true;
   };
-  const clickFirst = (selector, cooldown, onHit) => {
-    const element = document.querySelector(selector);
-    if (!element || !canClick(element)) return false;
+  const hitTarget = (element, cooldown, onHit) => {
+    if (element === null || !canClick(element)) return false;
     if (hit(element, cooldown)) onHit?.();
     return true;
   };
   const clickTab = (label) => {
-    const tabs = document.querySelectorAll(SEL.dockTab);
-    for (const tab of tabs) {
-      if ((tab.textContent || "").includes(label)) {
-        return hit(tab, NAV_COOLDOWN);
-      }
-    }
-    return false;
+    const tab = findDockTab(label);
+    if (tab === null) return false;
+    return hit(tab, NAV_COOLDOWN);
   };
-  const readBadge = () => {
-    const badge2 = document.querySelector(SEL.dockBadge);
-    const count = Number.parseInt(
-      (badge2?.textContent || "").replace(/\D/g, ""),
-      10
-    );
-    return Number.isFinite(count) ? count : 0;
-  };
-  const getActiveTab = () => document.querySelector(
-    SEL.dockTab + ARIA_CURRENT_SELECTOR
-  );
+  const readBadge = () => readDockBadge();
+  const getActiveTab = () => findActiveTab();
   const isActiveTab = (label) => {
     const active = getActiveTab();
-    if (!active) return false;
-    return (active.textContent || "").includes(label);
+    if (active === null) return false;
+    return (active.textContent ?? "").includes(label);
   };
   const isOnHomeTab = () => isActiveTab(DOCK_LABEL.home);
   class RuntimeState {
@@ -528,40 +724,9 @@
     }
   }
   const runtimeState = new RuntimeState();
-  const firstClaimable = (exclude) => {
-    const buttons = document.querySelectorAll(
-      SEL.claimable
-    );
-    for (const button of buttons) {
-      if (exclude?.has(button)) continue;
-      if (canClick(button)) return button;
-    }
-    return null;
-  };
-  const findSpecialClaim = (exclude) => {
-    const buttons = document.querySelectorAll(
-      SEL.enabledButton
-    );
-    for (const button of buttons) {
-      if (exclude?.has(button)) continue;
-      if (button.closest(SEL.offer)) continue;
-      if (!button.querySelector(SEL.giftIcon)) continue;
-      if (!canClick(button)) continue;
-      return button;
-    }
-    return null;
-  };
-  const countClaimable = () => {
-    let count = document.querySelectorAll(SEL.claimable).length;
-    const buttons = document.querySelectorAll(
-      SEL.enabledButton
-    );
-    for (const button of buttons) {
-      if (button.closest(SEL.offer)) continue;
-      if (button.querySelector(SEL.giftIcon)) count++;
-    }
-    return count;
-  };
+  const firstClaimable = (exclude) => findOfferClaimButton(exclude);
+  const findSpecialClaim = (exclude) => findSpecialClaimButton(exclude);
+  const countClaimable = () => listOfferClaimButtons().length + listSpecialClaimButtons().length;
   const wait = (ms) => new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
@@ -645,8 +810,20 @@
      * @returns 本帧是否有任务, false 表示完全空闲, 交给驻留逻辑
      */
     doWork(now) {
-      if (clickFirst(SEL.go, SAFE_COOLDOWN)) return true;
-      if (clickFirst(SEL.advance, 0)) return true;
+      if (hitTarget(findContinueGameButton(), 0)) return true;
+      if (isOpeningPack()) return true;
+      if (hitTarget(
+        findOpenButton(),
+        SAFE_COOLDOWN,
+        () => runtimeState.addPack()
+      )) {
+        return true;
+      }
+      if (hitTarget(findNextCardButton(), 0)) return true;
+      if (hitTarget(findKeepCardsButton(), 0)) return true;
+      if (!this.isOnMarket() && this.switchExhaustedPack()) {
+        return true;
+      }
       if (this.isOnMarket()) {
         const onMarketBadge = readBadge();
         if (onMarketBadge === 0) this.lastBadge = 0;
@@ -672,6 +849,11 @@
         this.lastBadgeJumpAt = now;
         return true;
       }
+      const goMarket = findGoMarketButton();
+      if (goMarket && now - this.lastBadgeJumpAt >= MARKET_JUMP_GAP && hit(goMarket, NAV_COOLDOWN)) {
+        this.lastBadgeJumpAt = now;
+        return true;
+      }
       const chest = findChest();
       if (chest && now >= this.chestMutedUntil) {
         if (chest.count !== this.chestLastCount) {
@@ -689,13 +871,6 @@
             );
           }
         }
-        return true;
-      }
-      if (clickFirst(
-        SEL.pack,
-        SAFE_COOLDOWN,
-        () => runtimeState.addPack()
-      )) {
         return true;
       }
       return false;
@@ -726,17 +901,34 @@
       this.switchTab(DOCK_LABEL.home);
     }
     /**
+     * 当前品种拆完后换到轨上下一个还有货的品种
+     *
+     * 只认「选中品种的持有量为 0」这一种情况: 持有量还有剩却点不到
+     * 开包按钮, 说明动画在播或页面还没渲染好, 那不该换品种。
+     *
+     * 换品种的点击与开包冷却无关, 用的是导航冷却, 所以切换本身不会
+     * 让下一次开包多等。
+     *
+     * @returns 本帧是否发出了切换点击
+     */
+    switchExhaustedPack() {
+      const selected = findSelectedPackOption();
+      if (selected === null) return false;
+      if (!isPackExhausted(selected)) return false;
+      const next = findAvailablePackOption(/* @__PURE__ */ new Set([selected]));
+      if (next === null) return false;
+      return hitTarget(next, NAV_COOLDOWN);
+    }
+    /**
      * 当前是否停在市场页
      *
-     * 货架空着的时候页面上一个 `article` 都没有, 只靠元素判断会把
-     * 市场页误认成主页; 反过来 SPA 也可能留着上一页的 `article`,
-     * 把主页误认成市场。所以只要导航标签渲染出来了就以它为准,
-     * 没有激活标签时才退回看元素。
+     * 只看导航标签: 货架空着的时候页面上一个商品卡都没有, 靠元素判断
+     * 会把市场页误认成主页; 反过来 SPA 也可能留着上一页的节点, 把主页
+     * 误认成市场。读不到激活标签时按「不在市场」处理, 交给驻留逻辑
+     * 把游离状态送回主页。
      */
     isOnMarket() {
-      if (getActiveTab() !== null)
-        return isActiveTab(DOCK_LABEL.market);
-      return document.querySelector(SEL.offer) !== null;
+      return isActiveTab(DOCK_LABEL.market);
     }
     /**
      * 切换导航标签, 已经在该页时不点
@@ -789,6 +981,12 @@
     user-select: none;
 }
 
+.laplace-100bv-badge-broken {
+    background: rgba(190, 18, 60, 0.92);
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45);
+    font-weight: 600;
+}
+
 .laplace-100bv-claim {
     margin-left: auto;
     padding: 2px 12px;
@@ -823,7 +1021,7 @@
     return button;
   };
   const maintainClaimButton = () => {
-    const section = document.querySelector(SEL.offer)?.closest("section");
+    const section = findMarketSection();
     if (!section) {
       claimBtn = null;
       return;
@@ -847,6 +1045,7 @@
     uiTimer$1 = null;
   };
   const BADGE_CLASS = "laplace-100bv-badge";
+  const BADGE_BROKEN_CLASS = "laplace-100bv-badge-broken";
   let badge = null;
   let badgeText = "";
   let uiTimer = null;
@@ -865,6 +1064,16 @@
       return;
     }
     element.style.removeProperty("display");
+    const failures = readAnchorFailures();
+    element.classList.toggle(BADGE_BROKEN_CLASS, failures.length > 0);
+    if (failures.length > 0) {
+      const labels = failures.map((failure) => failure.label).join("\u3001");
+      const text2 = `\u26A0 \u951A\u70B9\u5931\u6548: ${labels} (\u9009\u62E9\u5668\u53EF\u80FD\u5DF2\u8FC7\u671F)`;
+      if (text2 === badgeText) return;
+      badgeText = text2;
+      element.textContent = text2;
+      return;
+    }
     const { packs, claimed, chests } = runtimeState.snapshot;
     const status = autoOpener.running ? "\u25B6 \u81EA\u52A8\u5F00\u5305" : "\u23F8 \u5DF2\u6682\u505C";
     const text = `${status} \xB7 \u5F00 ${packs} \xB7 \u9886 ${claimed} \xB7 \u7BB1 ${chests}`;
@@ -886,6 +1095,7 @@
   const main = () => {
     registerMenu();
     startStatusBadge();
+    startAnchorHealth();
     startClaimAllButton();
     if (autoOpenConfig.autoStartStore.value) {
       autoOpener.start();
@@ -894,6 +1104,7 @@
     }
     window.addEventListener("pagehide", () => {
       autoOpener.stop();
+      stopAnchorHealth();
       stopStatusBadge();
       stopClaimAllButton();
     });
