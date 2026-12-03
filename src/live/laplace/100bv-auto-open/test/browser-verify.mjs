@@ -622,28 +622,351 @@ function printUsage() {
 }
 
 /**
+ * 被测站点。
+ *
+ * 前置（每次改过脚本版本都要重来一遍）：
+ *   1. 项目里 `pnpm build`，产物是 dist/100bv-auto-open.user.js；
+ *   2. 在 harness 浏览器的脚本猫里装上/更新这个脚本；
+ *   3. 版本号变了脚本猫不会自动替换，要在扩展里删掉重装，
+ *      否则 `assertInstalledScript` 会拦下来说版本对不上；
+ *   4. 仓库根 `pnpm browser:status` 确认 `sctl browsers` 里有在线实例。
+ *
+ * 注意：脚本本身在页面里是活的（默认自动开包），所以断言一律写成
+ * 结构性的（能不能定位到、选中的是谁），不依赖某一刻的数量与文案。
+ */
+const APP_URL = 'https://laplace.live/100bv';
+
+/** 底栏的标签文案，与 src/const/selector.ts 的 DOCK_LABEL 一致 */
+const DOCK_LABELS = ['主页', '图鉴', '奖杯', '市场'];
+
+/** 打开 100bv 并等底栏挂上 */
+async function openApp(page) {
+    await page.goto(APP_URL, {
+        waitUntil: 'domcontentloaded',
+        timeout: 45_000,
+    });
+    await page.waitForSelector(
+        'nav[data-vt-dock], nav[aria-label="游戏导航"]',
+        { timeout: 30_000 },
+    );
+}
+
+/** 点底栏标签，切到对应页面 */
+async function switchTab(page, label) {
+    const clicked = await page.evaluate((wanted) => {
+        const dock = document.querySelector(
+            'nav[data-vt-dock], nav[aria-label="游戏导航"]',
+        );
+        if (!dock) return false;
+        for (const tab of dock.querySelectorAll('button')) {
+            if ((tab.textContent ?? '').includes(wanted)) {
+                tab.click();
+                return true;
+            }
+        }
+        return false;
+    }, label);
+
+    assert(clicked, `底栏上点不到「${label}」`);
+    await page.waitForTimeout(1200);
+}
+
+/**
  * 用例列表。
  *
- * 项目自己填这里：每个用例新开页面，断言失败直接 throw，返回一句
- * 结论。下面留了一个空数组，`pnpm test:browser` 在填之前打印用法
- * 并以 0 退出。
+ * 每个用例新开页面，断言失败直接 throw，返回值是一句话结论。
  */
 const CASES = [
-    // {
-    //     id: 'A',
-    //     title: '一句话说明这个用例验证什么',
-    //     run: async (page, log) => {
-    //         await page.goto('https://example.com/', {
-    //             waitUntil: 'domcontentloaded',
-    //             timeout: 30_000,
-    //         });
-    //         assert(
-    //             (await page.title()) !== '',
-    //             '页面没有标题',
-    //         );
-    //         return '标题非空';
-    //     },
-    // },
+    {
+        id: 'dock',
+        title: '底栏四个标签可定位，激活标签可读',
+        run: async (page) => {
+            await openApp(page);
+
+            const dock = await page.evaluate((labels) => {
+                const nav = document.querySelector(
+                    'nav[data-vt-dock], ' +
+                        'nav[aria-label="游戏导航"]',
+                );
+                if (!nav) return { error: '找不到底栏容器' };
+
+                const tabs = [...nav.querySelectorAll('button')].map(
+                    (tab) => ({
+                        text: (tab.textContent ?? '').trim(),
+                        current:
+                            tab.getAttribute('aria-current') ===
+                            'page',
+                    }),
+                );
+
+                const missing = labels.filter(
+                    (label) =>
+                        !tabs.some((tab) => tab.text.includes(label)),
+                );
+
+                return {
+                    tabs,
+                    missing,
+                    active: tabs.filter((tab) => tab.current),
+                };
+            }, DOCK_LABELS);
+
+            assert(!dock.error, dock.error ?? '');
+            assert(
+                dock.missing.length === 0,
+                `底栏少了标签: ${dock.missing.join('、')}`,
+            );
+            assert(
+                dock.active.length === 1,
+                '激活标签应当恰好一个，实际 ' +
+                    `${dock.active.length} 个`,
+            );
+
+            return `四个标签齐，激活的是「${dock.active[0].text}」`;
+        },
+    },
+    {
+        id: 'market',
+        title: '市场商品卡可定位，可领按钮都可点',
+        run: async (page) => {
+            await openApp(page);
+            await switchTab(page, '市场');
+
+            const market = await page.evaluate(() => {
+                const card = document.querySelector(
+                    'article[data-taken]',
+                );
+                const section = card?.closest('section') ?? null;
+                if (!section) return { error: '找不到市场 section' };
+
+                const cards = [
+                    ...section.querySelectorAll(
+                        'article[data-taken]',
+                    ),
+                ].map((item) => item.dataset.taken);
+
+                const claimable = [
+                    ...section.querySelectorAll(
+                        'article[data-taken="false"] button',
+                    ),
+                ].filter((button) => !button.disabled);
+
+                return {
+                    cards: cards.length,
+                    taken: cards.filter((value) => value === 'true')
+                        .length,
+                    claimable: claimable.length,
+                    allEnabled: claimable.every(
+                        (button) =>
+                            button.getClientRects().length > 0,
+                    ),
+                };
+            });
+
+            assert(!market.error, market.error ?? '');
+            assert(market.cards > 0, '市场里一张商品卡都没有');
+            assert(market.allEnabled, '有可领按钮在页面上不可见');
+
+            return (
+                `${market.cards} 张卡，` +
+                `${market.taken} 张已领，` +
+                `${market.claimable} 个可领按钮`
+            );
+        },
+    },
+    {
+        id: 'gift-claim',
+        title: '特殊领取只认市场那个，不碰主页兑换礼物码',
+        run: async (page) => {
+            await openApp(page);
+
+            const home = await page.evaluate(() => {
+                const gift = [
+                    ...document.querySelectorAll('button'),
+                ].find((button) =>
+                    (button.textContent ?? '').includes('兑换礼物码'),
+                );
+                const section = gift?.closest('section') ?? null;
+
+                // 主页的「兑换礼物码」也带礼物图标，市场判据必须把它
+                // 排除掉：没有商品卡时找不到市场 section。
+                const card = document.querySelector(
+                    'article[data-taken]',
+                );
+
+                return {
+                    hasGift: gift !== null,
+                    hasMarketCard: card !== null,
+                    sectionText: (section?.textContent ?? '').slice(
+                        0,
+                        40,
+                    ),
+                };
+            });
+
+            await switchTab(page, '市场');
+
+            const market = await page.evaluate(() => {
+                const card = document.querySelector(
+                    'article[data-taken]',
+                );
+                const section = card?.closest('section') ?? null;
+                if (!section) return { error: '找不到市场 section' };
+
+                const picked = [
+                    ...section.querySelectorAll('button'),
+                ].find((button) => {
+                    if (button.closest('article[data-taken]')) {
+                        return false;
+                    }
+                    if (
+                        !button.querySelector('svg.tabler-icon-gift')
+                    ) {
+                        return false;
+                    }
+                    return button.getClientRects().length > 0;
+                });
+
+                return {
+                    picked: picked
+                        ? (picked.textContent ?? '')
+                              .trim()
+                              .slice(0, 30)
+                        : null,
+                    isGiftCode:
+                        picked !== null &&
+                        (picked.textContent ?? '').includes(
+                            '兑换礼物码',
+                        ),
+                };
+            });
+
+            assert(!market.error, market.error ?? '');
+            assert(
+                !market.isGiftCode,
+                '市场里的特殊领取选中了「兑换礼物码」',
+            );
+
+            const current = market.picked ?? '当前没有可领';
+            return (
+                `主页礼物码=${home.hasGift ? '在' : '无'}，` +
+                `市场选中=${current}`
+            );
+        },
+    },
+    {
+        id: 'chest',
+        title: '宝箱按钮可定位且数量可解析',
+        run: async (page) => {
+            await openApp(page);
+
+            const chest = await page.evaluate(() => {
+                const icon = document.querySelector(
+                    'svg.tabler-icon-box',
+                );
+                const button = icon?.closest('button') ?? null;
+                if (!button) return { found: false };
+
+                const text = (button.textContent ?? '').trim();
+                const match = /(\d+)/.exec(text);
+
+                return {
+                    found: true,
+                    text,
+                    count: match ? Number.parseInt(match[1], 10) : 0,
+                    startsWithLabel: text.startsWith('宝箱'),
+                };
+            });
+
+            assert(chest.found, '页面上没有宝箱按钮');
+            assert(
+                chest.startsWithLabel,
+                `宝箱按钮文案不是「宝箱」开头: ${chest.text}`,
+            );
+
+            return `宝箱文案「${chest.text}」，数量 ${chest.count}`;
+        },
+    },
+    {
+        id: 'open-pack',
+        title: '开包按钮按 aria-label 前缀可定位',
+        run: async (page) => {
+            await openApp(page);
+
+            const open = await page.evaluate(() => {
+                const buttons = [
+                    ...document.querySelectorAll(
+                        'button[aria-label^="打开"]',
+                    ),
+                ];
+                return {
+                    count: buttons.length,
+                    labels: buttons
+                        .slice(0, 3)
+                        .map((button) =>
+                            button.getAttribute('aria-label'),
+                        ),
+                };
+            });
+
+            assert(
+                open.count > 0,
+                '没有 aria-label 以「打开」开头的按钮',
+            );
+
+            return `${open.count} 个开包按钮: ${open.labels.join(' / ')}`;
+        },
+    },
+    {
+        id: 'pack-rail',
+        title: '卡包轨货位可定位，选中态可读',
+        run: async (page) => {
+            await openApp(page);
+
+            const rail = await page.evaluate(() => {
+                const options = [
+                    ...document.querySelectorAll(
+                        'button[data-pack-key]',
+                    ),
+                ];
+
+                const selected = options.filter(
+                    (option) =>
+                        option.getAttribute('aria-pressed') ===
+                        'true',
+                );
+
+                return {
+                    count: options.length,
+                    selected: selected.length,
+                    stocked: options.filter((option) => {
+                        const label =
+                            option.getAttribute('aria-label') ?? '';
+                        const match = /×\s*(\d+)/.exec(label);
+                        return (
+                            match !== null &&
+                            Number.parseInt(match[1], 10) > 0
+                        );
+                    }).length,
+                };
+            });
+
+            assert(
+                rail.count > 0,
+                '卡包轨上一个 data-pack-key 货位都没有',
+            );
+            assert(
+                rail.selected <= 1,
+                `选中态不唯一: ${rail.selected} 个`,
+            );
+
+            return (
+                `${rail.count} 个货位，` +
+                `${rail.stocked} 个有货，` +
+                `选中 ${rail.selected} 个`
+            );
+        },
+    },
 ];
 
 async function main() {

@@ -178,7 +178,12 @@ const NEXT_CARD_LABEL = '下一张';
 /** 开包收尾按钮 */
 const KEEP_CARDS_LABEL = '收好卡片';
 
-/** 等级提升弹窗的关闭按钮 */
+/**
+ * 等级提升弹窗的关闭按钮
+ *
+ * 顺带记一笔: 多张卡包的翻页条上还有一颗 `查看卡片`, 点了会开卡片
+ * 详情弹窗, 已知存在但**不要点** —— 它不在任何定位函数里。
+ */
 const CONTINUE_GAME_LABEL = '继续游戏';
 
 /**
@@ -394,15 +399,24 @@ export const readPackStock = (option: HTMLElement): number => {
     return parseCount(stock?.[1] ?? '');
 };
 
+/** 该货位是否已经拆完 (持有量为 0) */
+export const isPackExhausted = (option: HTMLElement): boolean =>
+    readPackStock(option) <= 0;
+
 /**
- * 卡包轨上第一个还有货的品种
+ * 卡包轨上下一个还有货、且点得动的品种
+ *
+ * 持有量为 0 的货位可能还留在轨上, 但点了也拆不出东西; disabled 的
+ * 货位 (例如等级没解锁) 同样跳过。
  *
  * @param exclude 已经试过的货位, 会被跳过
  */
-export const findStockedPackOption = (
+export const findAvailablePackOption = (
     exclude?: Set<Element>,
 ): HTMLButtonElement | null =>
     listPackOptions().find(
         (option) =>
-            !exclude?.has(option) && readPackStock(option) > 0,
+            !exclude?.has(option) &&
+            !isPackExhausted(option) &&
+            canClick(option),
     ) ?? null;

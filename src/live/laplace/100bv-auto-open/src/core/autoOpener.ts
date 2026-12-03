@@ -1,15 +1,15 @@
 import { findChest } from '../chest/chest.ts';
 import {
     DOCK_LABEL,
+    findAvailablePackOption,
     findContinueGameButton,
     findGoMarketButton,
     findKeepCardsButton,
     findNextCardButton,
     findOpenButton,
     findSelectedPackOption,
-    findStockedPackOption,
     isOpeningPack,
-    readPackStock,
+    isPackExhausted,
 } from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
@@ -288,12 +288,12 @@ class AutoOpener {
         const selected = findSelectedPackOption();
         // 站点还没选中任何品种时不主动替它选
         if (selected === null) return false;
-        if (readPackStock(selected) > 0) return false;
+        if (!isPackExhausted(selected)) return false;
 
-        const next = findStockedPackOption(new Set([selected]));
+        const next = findAvailablePackOption(new Set([selected]));
         if (next === null) return false;
 
-        return hit(next, NAV_COOLDOWN);
+        return hitTarget(next, NAV_COOLDOWN);
     }
 
     /**

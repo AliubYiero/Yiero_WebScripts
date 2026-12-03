@@ -1,4 +1,5 @@
 import {
+    DOCK_LABEL,
     findActiveTab,
     findDock,
     findMarketSection,
@@ -68,7 +69,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 const isMarketActive = (): boolean => {
     const active = findActiveTab();
     if (active === null) return false;
-    return (active.textContent ?? '').includes('市场');
+    return (active.textContent ?? '').includes(DOCK_LABEL.market);
 };
 
 /**
