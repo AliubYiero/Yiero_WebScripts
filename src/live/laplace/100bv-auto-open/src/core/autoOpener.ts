@@ -1,8 +1,12 @@
 import { findChest } from '../chest/chest.ts';
 import {
     DOCK_LABEL,
+    findContinueGameButton,
     findGoMarketButton,
-    SEL,
+    findKeepCardsButton,
+    findNextCardButton,
+    findOpenButton,
+    isOpeningPack,
 } from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
@@ -133,15 +137,22 @@ class AutoOpener {
      * @returns 本帧是否有任务, false 表示完全空闲, 交给驻留逻辑
      */
     private doWork(now: number): boolean {
-        // 弹窗与翻卡优先级最高
-        // 开包链路 (SEL.go / SEL.advance / SEL.pack) 还没迁移到定位
-        // 函数, 由 02 票换成 findOpenButton 等; 这里先按元素点击过渡。
-        const go = document.querySelector<HTMLElement>(SEL.go);
-        if (hitTarget(go, SAFE_COOLDOWN)) return true;
-        const advance = document.querySelector<HTMLElement>(
-            SEL.advance,
-        );
-        if (hitTarget(advance, 0)) return true;
+        // 等级提升弹窗不关会一直挡着整页, 排在开包之前
+        if (hitTarget(findContinueGameButton(), 0)) return true;
+
+        // 开包动画播放期间页面处于「打开中」, 这段时间不要点任何东西
+        if (isOpeningPack()) return true;
+
+        // 开包四步: 打开 -> 下一张 -> 收好卡片
+        if (
+            hitTarget(findOpenButton(), SAFE_COOLDOWN, () =>
+                runtimeState.addPack(),
+            )
+        ) {
+            return true;
+        }
+        if (hitTarget(findNextCardButton(), 0)) return true;
+        if (hitTarget(findKeepCardsButton(), 0)) return true;
 
         // 市场领取: 领到就继续, 领不到说明这一刻没货
         if (this.isOnMarket()) {
@@ -216,15 +227,6 @@ class AutoOpener {
                     );
                 }
             }
-            return true;
-        }
-
-        const pack = document.querySelector<HTMLElement>(SEL.pack);
-        if (
-            hitTarget(pack, SAFE_COOLDOWN, () =>
-                runtimeState.addPack(),
-            )
-        ) {
             return true;
         }
 

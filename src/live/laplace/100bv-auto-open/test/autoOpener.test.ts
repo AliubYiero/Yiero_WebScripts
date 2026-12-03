@@ -23,6 +23,11 @@ import {
     offerCardHtml,
     specialClaimHtml,
 } from './fixtures/marketDom.ts';
+import {
+    levelUpDialogHtml,
+    pagerHtml,
+    stageHtml,
+} from './fixtures/openPackDom.ts';
 
 /** 把一段 HTML 挂到页面上 */
 const mount = (html: string): void => {
@@ -184,9 +189,10 @@ describe('start / stop / toggle', () => {
     });
 
     it('启动后按间隔自动跑 tick', () => {
-        mount('<button class="m_I2fG_go">立即开包</button>');
-        const button =
-            document.querySelector<HTMLElement>('.m_I2fG_go');
+        mount(stageHtml({ name: '基础包' }));
+        const button = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
         if (!button) throw new Error('按钮未挂载');
         const clicks = countClicks(button);
 
@@ -198,33 +204,62 @@ describe('start / stop / toggle', () => {
 });
 
 describe('tick 的优先级', () => {
-    it('有「立即开包」按钮时优先点它', () => {
+    it('同时有打开与收好时先点打开', () => {
         mountDock();
-        const go = document.createElement('button');
-        go.className = 'm_I2fG_go';
-        document.body.appendChild(go);
-        const advance = document.createElement('button');
-        advance.className = 'Tnmroa_advanceAction';
-        document.body.appendChild(advance);
+        mount(stageHtml({ name: '基础包' }));
+        const open = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
+        if (!open) throw new Error('开包按钮未挂载');
+        mount(
+            '<div><button>查看卡片</button>' +
+                '<p>1 / 1</p><button>收好卡片</button></div>',
+        );
+        const keep = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '收好卡片',
+        );
+        if (!keep) throw new Error('收好卡片未挂载');
 
-        const goClicks = countClicks(go);
-        const advanceClicks = countClicks(advance);
+        const openClicks = countClicks(open);
+        const keepClicks = countClicks(keep);
 
         autoOpener.tick();
 
-        expect(goClicks()).toBe(1);
-        expect(advanceClicks()).toBe(0);
+        expect(openClicks()).toBe(1);
+        expect(keepClicks()).toBe(0);
     });
 
-    it('没有 go 时点推进按钮', () => {
-        const advance = document.createElement('button');
-        advance.className = 'Tnmroa_advanceAction';
-        document.body.appendChild(advance);
-        const advanceClicks = countClicks(advance);
+    it('等级提升弹窗在场时先点继续游戏', () => {
+        mountDock();
+        mount(stageHtml({ name: '基础包' }));
+        mount(levelUpDialogHtml());
+        const open = document.querySelector('[aria-label^="打开"]');
+        const cont = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '继续游戏',
+        );
+        if (!open || !cont) throw new Error('按钮未挂载');
+
+        const openClicks = countClicks(open);
+        const contClicks = countClicks(cont);
 
         autoOpener.tick();
 
-        expect(advanceClicks()).toBe(1);
+        expect(contClicks()).toBe(1);
+        expect(openClicks()).toBe(0);
+    });
+
+    it('开包动画播放期间不点任何东西', () => {
+        mountDock();
+        mount(stageHtml({ name: '基础包', opening: true }));
+        mountBadge('2');
+
+        const marketClicks = countClicks(getTab('市场'));
+        const before = runtimeState.snapshot.packs;
+
+        autoOpener.tick();
+
+        expect(marketClicks()).toBe(0);
+        expect(runtimeState.snapshot.packs).toBe(before);
     });
 
     it('市场标签带角标时跳到市场', () => {
@@ -475,12 +510,109 @@ describe('去市场领包信号', () => {
 });
 
 describe('开卡包', () => {
-    it('点卡包按钮并累计计数', () => {
+    /** 挂一个可点的「打开 XX 包」, 返回它的点击计数 */
+    const mountStage = (name = '基础包'): (() => number) => {
+        mount(stageHtml({ name }));
+        const button = document.querySelector<HTMLElement>(
+            '[aria-label^="打开"]',
+        );
+        if (!button) throw new Error('开包按钮未挂载');
+        return countClicks(button);
+    };
+
+    it('点开包按钮并累计计数', () => {
         mountDock();
-        const pack = document.createElement('button');
-        pack.className = 'YcQuNW_packet';
-        document.body.appendChild(pack);
-        const clicks = countClicks(pack);
+        const clicks = mountStage();
+        const before = runtimeState.snapshot.packs;
+
+        autoOpener.tick();
+
+        expect(clicks()).toBe(1);
+        expect(runtimeState.snapshot.packs).toBe(before + 1);
+    });
+
+    it('多张卡包: 打开 -> 逐张下一张 -> 收好卡片', () => {
+        mountDock();
+        const clicks = mountStage();
+
+        // 第一帧: 打开
+        autoOpener.tick();
+        expect(clicks()).toBe(1);
+
+        // 动画播完, 舞台换成翻页条 (1 / 3)
+        document.querySelector('[data-opening]')?.remove();
+        mount(pagerHtml({ index: 1, total: 3 }));
+        const next = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '下一张',
+        );
+        const keep = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '收好卡片',
+        );
+        if (!next || !keep) throw new Error('翻页条未挂载');
+        const nextClicks = countClicks(next);
+        const keepClicks = countClicks(keep);
+
+        // 第 2 帧: 翻到第二张
+        autoOpener.tick();
+        expect(nextClicks()).toBe(1);
+        expect(keepClicks()).toBe(0);
+
+        // 翻页瞬间按钮短暂 disabled, 这一帧什么都不点
+        const pager = next.parentElement;
+        next.setAttribute('disabled', '');
+        autoOpener.tick();
+        expect(nextClicks()).toBe(1);
+        next.removeAttribute('disabled');
+
+        // 到末页时「下一张」整个消失, 只剩收好卡片
+        next.remove();
+        if (pager) pager.innerHTML = '<p>3 / 3</p>';
+        autoOpener.tick();
+
+        expect(keepClicks()).toBe(1);
+    });
+
+    it('单张卡包: 打开后直接收好卡片', () => {
+        mountDock();
+        const clicks = mountStage();
+
+        autoOpener.tick();
+        expect(clicks()).toBe(1);
+
+        document.querySelector('[data-opening]')?.remove();
+        mount(
+            '<div><button>查看卡片</button>' +
+                '<p>1 / 1</p><button>收好卡片</button></div>',
+        );
+        const keep = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '收好卡片',
+        );
+        if (!keep) throw new Error('收好卡片未挂载');
+        const keepClicks = countClicks(keep);
+
+        autoOpener.tick();
+
+        expect(keepClicks()).toBe(1);
+    });
+
+    it('收好之后舞台换回可点的开包按钮', () => {
+        mountDock();
+        mount(
+            '<div><button>查看卡片</button>' +
+                '<p>1 / 1</p><button>收好卡片</button></div>',
+        );
+        const keep = [...document.querySelectorAll('button')].find(
+            (item) => item.textContent?.trim() === '收好卡片',
+        );
+        if (!keep) throw new Error('收好卡片未挂载');
+        const keepClicks = countClicks(keep);
+
+        autoOpener.tick();
+        expect(keepClicks()).toBe(1);
+
+        // 点完收好, 舞台恢复 idle
+        document.querySelector('main')?.remove();
+        const clicks = mountStage('稀有幽灵包');
         const before = runtimeState.snapshot.packs;
 
         autoOpener.tick();

@@ -172,6 +172,15 @@ const CHEST_LABEL = '宝箱';
  */
 const GO_MARKET_LABEL = '去市场领包';
 
+/** 多张卡包翻页按钮 */
+const NEXT_CARD_LABEL = '下一张';
+
+/** 开包收尾按钮 */
+const KEEP_CARDS_LABEL = '收好卡片';
+
+/** 等级提升弹窗的关闭按钮 */
+const CONTINUE_GAME_LABEL = '继续游戏';
+
 /**
  * 市场 section 内所有「未领取且可点」的商品卡按钮
  *
@@ -297,15 +306,103 @@ export const findGoMarketButton = (): HTMLButtonElement | null => {
 };
 
 /**
- * 旧选择器常量 (逐票删除)
+ * 主页舞台上「打开 XX 包」的按钮
  *
- * 只剩开包链路的三条, 归 02 票迁移到定位函数。新代码不要引用。
+ * 文案随品种变 (`打开基础包` / `打开稀有幽灵包`), 所以只认
+ * `aria-label` 前缀。开包动画期间这颗按钮会 disabled, `canClick`
+ * 天然把它挡在外面。
  */
-export const SEL = {
-    /** 「立即开包」按钮 */
-    go: 'button.m_I2fG_go',
-    /** 「推进 / 继续」按钮 */
-    advance: 'button.Tnmroa_advanceAction',
-    /** 卡包按钮 */
-    pack: 'button.YcQuNW_packet',
-} as const;
+export const findOpenButton = (): HTMLButtonElement | null => {
+    for (const button of document.querySelectorAll<HTMLButtonElement>(
+        'button[aria-label^="打开"]',
+    )) {
+        if (button.getAttribute('aria-busy') === 'true') continue;
+        if (!canClick(button)) continue;
+        return button;
+    }
+    return null;
+};
+
+/**
+ * 开包动画是否正在播
+ *
+ * 舞台容器的 `data-opening` 在点开瞬间变 `true`, 动画结束后连开包
+ * 按钮一起被换掉。这段时间内不该再点任何东西。
+ */
+export const isOpeningPack = (): boolean =>
+    document.querySelector('[data-opening="true"]') !== null;
+
+/** 按精确文案找一颗可点的按钮 */
+const findButtonByText = (
+    label: string,
+): HTMLButtonElement | null => {
+    for (const button of document.querySelectorAll<HTMLButtonElement>(
+        'button',
+    )) {
+        if (!canClick(button)) continue;
+        if ((button.textContent || '').trim() === label)
+            return button;
+    }
+    return null;
+};
+
+/** 多张卡包翻页: 最后一张时该按钮会消失 */
+export const findNextCardButton = (): HTMLButtonElement | null =>
+    findButtonByText(NEXT_CARD_LABEL);
+
+/** 收尾: 单张与多张两条路径最后都落到这里 */
+export const findKeepCardsButton = (): HTMLButtonElement | null =>
+    findButtonByText(KEEP_CARDS_LABEL);
+
+/**
+ * 等级提升弹窗里的「继续游戏」
+ *
+ * 弹窗不关会一直挡着页面, 所以它的优先级排在开包之前。
+ */
+export const findContinueGameButton = (): HTMLButtonElement | null =>
+    findButtonByText(CONTINUE_GAME_LABEL);
+
+/**
+ * 卡包轨上的货位
+ *
+ * 站点给每个品种一个 `data-pack-key` (`basic:1`、`rare+era/2:3`),
+ * 并按持有量增删货位, 所以一律按属性取, 不碰位置索引。
+ */
+export const listPackOptions = (): HTMLButtonElement[] => [
+    ...document.querySelectorAll<HTMLButtonElement>(
+        'button[data-pack-key]',
+    ),
+];
+
+/** 卡包轨上当前选中的品种 */
+export const findSelectedPackOption = (): HTMLButtonElement | null =>
+    document.querySelector<HTMLButtonElement>(
+        'button[data-pack-key][aria-pressed="true"]',
+    );
+
+/**
+ * 从卡包货位的 `aria-label` 里读出持有量
+ *
+ * 文案形如 `基础包 · 1 张卡 · ×7`, 尾部那段是持有量; 读不到时按 0
+ * 记, 与改版前的行为一致。
+ *
+ * @param option 卡包轨上的货位
+ */
+export const readPackStock = (option: HTMLElement): number => {
+    const label = option.getAttribute('aria-label') ?? '';
+    const stock = /×\s*(\d+)/.exec(label);
+    return parseCount(stock?.[1] ?? '');
+};
+
+/**
+ * 卡包轨上第一个还有货的品种
+ *
+ * @param exclude 已经试过的货位, 会被跳过
+ */
+export const findStockedPackOption = (
+    exclude?: Set<Element>,
+): HTMLButtonElement | null =>
+    listPackOptions().find(
+        (option) =>
+            !exclude?.has(option) && readPackStock(option) > 0,
+    ) ?? null;
