@@ -26,6 +26,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+.codegraph/
+**/.codegraph
 
 # ignore test folder
 src/.ui
