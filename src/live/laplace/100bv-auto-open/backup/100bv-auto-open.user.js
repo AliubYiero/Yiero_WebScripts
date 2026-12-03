@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name           LAPLACE 100BV 自动开卡包
 // @description    自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停
-// @version        0.2.1
+// @version        0.2.2
 // @author         Yiero
 // @match          https://laplace.live/100bv*
 // @run-at         document-idle
@@ -506,9 +506,15 @@
     'button[data-pack-key][aria-pressed="true"]'
   );
   const readPackStock = (option) => {
-    const label = option.getAttribute("aria-label") ?? "";
-    const stock = /×\s*(\d+)/.exec(label);
-    return parseCount(stock?.[1] ?? "");
+    const sources = [
+      option.getAttribute("aria-label") ?? "",
+      option.textContent ?? ""
+    ];
+    for (const text of sources) {
+      const stock = /×\s*(\d+)/.exec(text);
+      if (stock) return parseCount(stock[1]);
+    }
+    return 0;
   };
   const isPackExhausted = (option) => readPackStock(option) <= 0;
   const findAvailablePackOption = (exclude) => listPackOptions().find(
@@ -628,7 +634,6 @@
   };
   const startAnchorHealth = () => {
     if (timer !== null) return;
-    scanAnchors();
     timer = setInterval(scanAnchors, ANCHOR_HEALTH_INTERVAL);
   };
   const stopAnchorHealth = () => {
@@ -892,11 +897,15 @@
      */
     switchExhaustedPack() {
       const selected = findSelectedPackOption();
-      if (selected === null) return false;
-      if (!isPackExhausted(selected)) return false;
-      const next = findAvailablePackOption(/* @__PURE__ */ new Set([selected]));
-      if (next === null) return false;
-      return hitTarget(next, NAV_COOLDOWN);
+      if (selected !== null) {
+        if (!isPackExhausted(selected)) return false;
+        const next = findAvailablePackOption(/* @__PURE__ */ new Set([selected]));
+        if (next === null) return false;
+        return hitTarget(next, NAV_COOLDOWN);
+      }
+      const fallback = findAvailablePackOption();
+      if (fallback === null) return false;
+      return hitTarget(fallback, NAV_COOLDOWN);
     }
     /**
      * 当前是否停在市场页

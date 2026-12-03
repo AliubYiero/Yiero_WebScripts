@@ -738,6 +738,40 @@ describe('卡包品种轮换', () => {
         expect(counters.get('goldReal:1')?.()).toBe(1);
     });
 
+    it('选中货位被站点摘掉后, 改选轨上还有货的那个', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 2 },
+        ]);
+
+        // 站点拆空一个品种时连货位带选中态一起摘掉
+        document.querySelector('[data-pack-key="basic:1"]')?.remove();
+
+        autoOpener.tick();
+
+        expect(findSelectedPackOption()).toBeNull();
+        expect(counters.get('super:1')?.()).toBe(1);
+    });
+
+    it('选中货位被摘掉且轨上全无货时什么都不点', () => {
+        mountDock();
+        const counters = mountRail([
+            { key: 'basic:1', stock: 0, selected: true },
+            { key: 'super:1', name: '超级包', stock: 0 },
+        ]);
+        const before = runtimeState.snapshot.packs;
+
+        document.querySelector('[data-pack-key="basic:1"]')?.remove();
+
+        autoOpener.tick();
+
+        for (const clicks of counters.values()) {
+            expect(clicks()).toBe(0);
+        }
+        expect(runtimeState.snapshot.packs).toBe(before);
+    });
+
     it('切换不消耗开包冷却: 下一帧就能点开包', () => {
         mountDock();
         mountRail([
@@ -835,7 +869,7 @@ describe('空闲驻留', () => {
         const { opener } = await freshOpener();
         mountDock('市场');
         mount(
-            '<article class="Tnmroa_offer" data-taken="false">' +
+            '<article data-taken="false">' +
                 '<button>领取</button></article>',
         );
         const homeClicks = countClicks(getTab('主页'));

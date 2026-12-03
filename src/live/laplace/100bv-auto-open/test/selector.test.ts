@@ -2,16 +2,25 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
     DOCK_LABEL,
     findActiveTab,
+    findAvailablePackOption,
     findChestButton,
     findDock,
     findDockTab,
     findGoMarketButton,
+    findKeepCardsButton,
     findMarketSection,
+    findNextCardButton,
     findOfferClaimButton,
+    findOpenButton,
+    findSelectedPackOption,
     findSpecialClaimButton,
+    findViewCardsButton,
+    isPackExhausted,
     listOfferClaimButtons,
+    listPackOptions,
     listSpecialClaimButtons,
     readDockBadge,
+    readPackStock,
 } from '../src/const/selector.ts';
 import {
     chestButtonHtml,
@@ -24,6 +33,12 @@ import {
     offerCardHtml,
     specialClaimHtml,
 } from './fixtures/marketDom.ts';
+import {
+    packOptionHtml,
+    packRailHtml,
+    pagerHtml,
+    stageHtml,
+} from './fixtures/openPackDom.ts';
 
 /**
  * 造一个新版导航栏
@@ -374,7 +389,7 @@ describe('listSpecialClaimButtons / findSpecialClaimButton', () => {
 });
 
 describe('findChestButton', () => {
-    it('没有宝箱图标时返回 null', () => {
+    it('只有图标没有「宝箱」文案时返回 null', () => {
         expect(findChestButton()).toBeNull();
     });
 
@@ -397,6 +412,104 @@ describe('findChestButton', () => {
         mountHtml(chestButtonHtml('宝箱 5', true));
 
         expect(findChestButton()).toBeNull();
+    });
+});
+
+describe('findViewCardsButton', () => {
+    it('翻页条上有「查看卡片」时能认出来', () => {
+        mountHtml(pagerHtml({ index: 1, total: 3 }));
+
+        expect(findViewCardsButton()?.textContent?.trim()).toBe(
+            '查看卡片',
+        );
+    });
+
+    it('没有「查看卡片」时返回 null', () => {
+        mountHtml(stageHtml({ name: '基础包' }));
+
+        expect(findViewCardsButton()).toBeNull();
+    });
+
+    it('开包三步的定位函数都不会命中「查看卡片」', () => {
+        mountHtml(pagerHtml({ index: 1, total: 3 }));
+        const viewCards = findViewCardsButton();
+
+        expect(findNextCardButton()).not.toBe(viewCards);
+        expect(findKeepCardsButton()).not.toBe(viewCards);
+        expect(findOpenButton()).toBeNull();
+    });
+});
+
+describe('卡包轨货位的持有量', () => {
+    it('从 aria-label 的 ×N 读出持有量', () => {
+        mountHtml(
+            packRailHtml(
+                packOptionHtml({ key: 'basic:1', stock: 7 }),
+            ),
+        );
+        const [option] = listPackOptions();
+        if (!option) throw new Error('货位未挂载');
+
+        expect(readPackStock(option)).toBe(7);
+        expect(isPackExhausted(option)).toBe(false);
+    });
+
+    it('aria-label 不带 ×N 时退回按钮文案里的 <b>×N</b>', () => {
+        mountHtml(
+            '<button data-pack-key="super:1">超级包<b>×3</b></button>',
+        );
+        const [option] = listPackOptions();
+        if (!option) throw new Error('货位未挂载');
+
+        expect(readPackStock(option)).toBe(3);
+    });
+
+    it('持有量读不出来时按 0 记, 视为拆完', () => {
+        mountHtml('<button data-pack-key="basic:1">基础包</button>');
+        const [option] = listPackOptions();
+        if (!option) throw new Error('货位未挂载');
+
+        expect(readPackStock(option)).toBe(0);
+        expect(isPackExhausted(option)).toBe(true);
+    });
+
+    it('findAvailablePackOption 跳过无货货位与 exclude', () => {
+        mountHtml(
+            packRailHtml(
+                packOptionHtml({
+                    key: 'basic:1',
+                    stock: 0,
+                    selected: true,
+                }) +
+                    packOptionHtml({ key: 'super:1', stock: 2 }) +
+                    packOptionHtml({ key: 'goldReal:1', stock: 5 }),
+            ),
+        );
+        const superOption = document.querySelector(
+            '[data-pack-key="super:1"]',
+        );
+        if (!superOption) throw new Error('货位未挂载');
+
+        expect(findAvailablePackOption()?.dataset.packKey).toBe(
+            'super:1',
+        );
+        expect(
+            findAvailablePackOption(new Set([superOption]))?.dataset
+                .packKey,
+        ).toBe('goldReal:1');
+        expect(findSelectedPackOption()?.dataset.packKey).toBe(
+            'basic:1',
+        );
+    });
+
+    it('轨上一个有货货位都没有时返回 null', () => {
+        mountHtml(
+            packRailHtml(
+                packOptionHtml({ key: 'basic:1', stock: 0 }),
+            ),
+        );
+
+        expect(findAvailablePackOption()).toBeNull();
     });
 });
 

@@ -827,6 +827,16 @@ const CASES = [
 
             assert(!market.error, market.error ?? '');
             assert(market.cards > 0, '市场里一张商品卡都没有');
+
+            // 「全都领完了」与「空数组」长得一样, 不能拿空数组当通过:
+            // 没有可领按钮时这一条断言不到东西, 明确跳过。
+            if (market.claimable === 0) {
+                return (
+                    '跳过: ' +
+                    market.cards +
+                    ' 张卡都已领完, 没有可领按钮'
+                );
+            }
             assert(market.allEnabled, '有可领按钮在页面上不可见');
 
             return (
@@ -905,10 +915,18 @@ const CASES = [
                 '市场里的特殊领取选中了「兑换礼物码」',
             );
 
-            const current = market.picked ?? '当前没有可领';
+            // 没有可领按钮时「没选中礼物码」恒成立, 不算验过
+            if (market.picked === null) {
+                return '跳过: 市场里没有带礼物图标、可点的按钮';
+            }
+            assert(
+                market.picked.includes('领取'),
+                '特殊领取按钮文案可疑: ' + market.picked,
+            );
+
             return (
                 `主页礼物码=${home.hasGift ? '在' : '无'}，` +
-                `市场选中=${current}`
+                `市场选中=${market.picked}`
             );
         },
     },
@@ -936,6 +954,7 @@ const CASES = [
                 return {
                     found: true,
                     text,
+                    parsed: match !== null,
                     count: match ? Number.parseInt(match[1], 10) : 0,
                     startsWithLabel: text.startsWith('宝箱'),
                 };
@@ -946,6 +965,15 @@ const CASES = [
                 chest.startsWithLabel,
                 `宝箱按钮文案不是「宝箱」开头: ${chest.text}`,
             );
+            assert(
+                chest.parsed,
+                `宝箱按钮上的数量读不出来: ${chest.text}`,
+            );
+
+            // 数量为 0 的宝箱点不动, 定位函数也不会返回它
+            if (chest.count === 0) {
+                return `跳过: 宝箱数量为 0（「${chest.text}」）`;
+            }
 
             return `宝箱文案「${chest.text}」，数量 ${chest.count}`;
         },
@@ -1068,6 +1096,16 @@ const CASES = [
             assert(
                 rail.selected <= 1,
                 `选中态不唯一: ${rail.selected} 个`,
+            );
+
+            // 有货却读不出选中态, 说明「当前品种」这条判据失效,
+            // 品种轮换会在这一步彻底停摆
+            if (rail.stocked === 0) {
+                return `跳过: ${rail.count} 个货位全都没货`;
+            }
+            assert(
+                rail.selected === 1,
+                `轨上还有 ${rail.stocked} 个有货货位, 但选中 ${rail.selected} 个`,
             );
 
             return (

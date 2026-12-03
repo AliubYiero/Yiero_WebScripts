@@ -171,6 +171,9 @@ const NEXT_CARD_LABEL = '下一张';
 /** 开包收尾按钮 */
 const KEEP_CARDS_LABEL = '收好卡片';
 
+/** 翻页条上的「查看卡片」, 只认不点 */
+const VIEW_CARDS_LABEL = '查看卡片';
+
 /**
  * 等级提升弹窗的关闭按钮
  *
@@ -345,6 +348,23 @@ export const findKeepCardsButton = (): HTMLButtonElement | null =>
     findButtonByText(KEEP_CARDS_LABEL);
 
 /**
+ * 多张卡包翻页条上的「查看卡片」
+ *
+ * 它只用于识别与排除: 点了会开卡片详情弹窗, 挡住后面所有步骤, 所以
+ * 任何开包步骤都不该命中它。单独给一个定位函数, 是为了让「打开 /
+ * 下一张 / 收好卡片」这三个判据能被断言「不是它」。
+ */
+export const findViewCardsButton = (): HTMLButtonElement | null => {
+    for (const button of document.querySelectorAll<HTMLButtonElement>(
+        'button',
+    )) {
+        if ((button.textContent || '').trim() === VIEW_CARDS_LABEL)
+            return button;
+    }
+    return null;
+};
+
+/**
  * 等级提升弹窗里的「继续游戏」
  *
  * 弹窗不关会一直挡着页面, 所以它的优先级排在开包之前。
@@ -374,14 +394,21 @@ export const findSelectedPackOption = (): HTMLButtonElement | null =>
  * 从卡包货位的 `aria-label` 里读出持有量
  *
  * 文案形如 `基础包 · 1 张卡 · ×7`, 尾部那段是持有量; 读不到时按 0
- * 记, 与改版前的行为一致。
+ * 记, 与改版前的行为一致。aria-label 不带 ×N 时退回按钮自己的文案
+ * (持有量也可能只渲染在 `<b>×N</b>` 里)。
  *
  * @param option 卡包轨上的货位
  */
 export const readPackStock = (option: HTMLElement): number => {
-    const label = option.getAttribute('aria-label') ?? '';
-    const stock = /×\s*(\d+)/.exec(label);
-    return parseCount(stock?.[1] ?? '');
+    const sources = [
+        option.getAttribute('aria-label') ?? '',
+        option.textContent ?? '',
+    ];
+    for (const text of sources) {
+        const stock = /×\s*(\d+)/.exec(text);
+        if (stock) return parseCount(stock[1]);
+    }
+    return 0;
 };
 
 /** 该货位是否已经拆完 (持有量为 0) */

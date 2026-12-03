@@ -157,7 +157,8 @@ export const readAnchorFailures = (): AnchorFailure[] => {
 /** 启动健康检查 */
 export const startAnchorHealth = (): void => {
     if (timer !== null) return;
-    scanAnchors();
+    // 第一次判定也走定时器: 立即扫一次的话「连续 3 次」会在第 10 秒
+    // 就成立, 与文档和日志里的「约 15 秒」对不上。
     timer = setInterval(scanAnchors, ANCHOR_HEALTH_INTERVAL);
 };
 

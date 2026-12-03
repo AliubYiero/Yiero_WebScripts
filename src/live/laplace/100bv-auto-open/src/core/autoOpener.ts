@@ -288,14 +288,23 @@ class AutoOpener {
      */
     private switchExhaustedPack(): boolean {
         const selected = findSelectedPackOption();
-        // 站点还没选中任何品种时不主动替它选
-        if (selected === null) return false;
-        if (!isPackExhausted(selected)) return false;
+        if (selected !== null) {
+            // 选中的品种还有货: 不换
+            if (!isPackExhausted(selected)) return false;
 
-        const next = findAvailablePackOption(new Set([selected]));
-        if (next === null) return false;
+            const next = findAvailablePackOption(new Set([selected]));
+            if (next === null) return false;
+            return hitTarget(next, NAV_COOLDOWN);
+        }
 
-        return hitTarget(next, NAV_COOLDOWN);
+        // 选中态消失有两种可能: 页面刚渲染还没选, 与站点把拆空的货位
+        // 连选中态一起摘掉。后者最需要换品种 —— 这时不能停手, 否则轨上
+        // 明明还有货, 脚本却在主页永久空转。此时开包按钮已经在上一步
+        // 试过且点不到, 所以替站点选一个还有货的货位是安全的。
+        const fallback = findAvailablePackOption();
+        if (fallback === null) return false;
+
+        return hitTarget(fallback, NAV_COOLDOWN);
     }
 
     /**
