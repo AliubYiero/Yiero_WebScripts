@@ -56,7 +56,7 @@
 ### laplace.live
 | 脚本名称 | 脚本描述 | 简介 | 脚本类型 | 版本号 | 最后更新 | 安装#1 | 安装#2 | 安装#3 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| LAPLACE 100BV 自动开卡包 | 自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停 | [README](../src/live/laplace/100bv-auto-open/README.md) | 前台脚本 | 0.1.2 | 2026-12-03 | [Github 源](https://github.com/AliubYiero/Yiero_WebScripts/raw/refs/heads/main/src/live/laplace/100bv-auto-open/backup/100bv-auto-open.user.js) |  | [GreasyFork 源](https://greasyfork.org/zh-CN/scripts/608820) |
+| LAPLACE 100BV 自动开卡包 | 自动循环开包; 角标数字变大时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留主页等角标; 市场页注入「一键领取」。菜单或 Alt+S 暂停 | [README](../src/live/laplace/100bv-auto-open/README.md) | 前台脚本 | 0.2.3 | 2026-12-03 | [Github 源](https://github.com/AliubYiero/Yiero_WebScripts/raw/refs/heads/main/src/live/laplace/100bv-auto-open/backup/100bv-auto-open.user.js) |  | [GreasyFork 源](https://greasyfork.org/zh-CN/scripts/608820) |
 
 > **归档脚本**
 >
