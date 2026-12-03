@@ -1,5 +1,10 @@
 import { findChest } from '../chest/chest.ts';
-import { DOCK_LABEL, SEL } from '../const/selector.ts';
+import {
+    DOCK_LABEL,
+    SEL,
+    findGoMarketButton,
+    findMarketSection,
+} from '../const/selector.ts';
 import {
     CHEST_COOLDOWN,
     CHEST_MAX_TRIES,
@@ -7,6 +12,7 @@ import {
     CLAIM_GAP,
     MARKET_EMPTY_GRACE,
     MARKET_JUMP_GAP,
+    NAV_COOLDOWN,
     SAFE_COOLDOWN,
 } from '../const/timing.ts';
 import {
@@ -177,6 +183,18 @@ class AutoOpener {
             return true;
         }
 
+        // 主页空状态下「去市场领包」同样意味着该去市场了。它和角标
+        // 是同一种信号, 所以共用同一个跳转节流, 不各算各的。
+        const goMarket = findGoMarketButton();
+        if (
+            goMarket &&
+            now - this.lastBadgeJumpAt >= MARKET_JUMP_GAP &&
+            hit(goMarket, NAV_COOLDOWN)
+        ) {
+            this.lastBadgeJumpAt = now;
+            return true;
+        }
+
         const chest = findChest();
         if (chest && now >= this.chestMutedUntil) {
             if (chest.count !== this.chestLastCount) {
@@ -251,7 +269,7 @@ class AutoOpener {
     private isOnMarket(): boolean {
         if (getActiveTab() !== null)
             return isActiveTab(DOCK_LABEL.market);
-        return document.querySelector(SEL.offer) !== null;
+        return findMarketSection() !== null;
     }
 
     /**
