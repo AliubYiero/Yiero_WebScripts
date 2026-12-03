@@ -142,7 +142,7 @@
             "version": "1.1.0",
             "private": false,
             "archive": false,
-            "lastUpdate": 1794411154000,
+            "lastUpdate": 1794412630000,
             "scriptType": "web",
             "userScriptFilepath": "backup/bilibili-live-repeat-danmaku-block.user.js",
             "downloadUrlFromGithub": "https://github.com/AliubYiero/Yiero_WebScripts/raw/refs/heads/main/src/com/bilibili/bilibili-live-repeat-danmaku-block/backup/bilibili-live-repeat-danmaku-block.user.js",
@@ -372,6 +372,21 @@
         }
     },
     "laplace.live": {
+        "100bv-auto-open": {
+            "name": "LAPLACE 100BV 自动开卡包",
+            "description": "自动循环开包; 角标有数字时去市场领取 (含黄金主播包等特殊按钮); 自动点右上角宝箱; 无任务时驻留市场等刷新; 市场页注入「一键领取」。菜单或 Alt+S 暂停",
+            "version": "0.1.1",
+            "private": true,
+            "archive": false,
+            "lastUpdate": 1796288065401.1814,
+            "scriptType": "web",
+            "userScriptFilepath": "backup/100bv-auto-open.user.js",
+            "downloadUrlFromGithub": "https://github.com/AliubYiero/Yiero_WebScripts/raw/refs/heads/main/src/live/laplace/100bv-auto-open/backup/100bv-auto-open.user.js",
+            "downloadUrlFromScripCat": "",
+            "downloadUrlFromGreasyFork": "https://greasyfork.org/zh-CN/scripts/608820",
+            "autoUpdate": true,
+            "getLastUpdateWay": "file"
+        },
         "eternal_return-live-redeem-code-listener": {
             "name": "永恒轮回兑换码监听",
             "description": "监听永恒轮回直播间发放的兑换码, 发送桌面通知并且记录兑换码",
